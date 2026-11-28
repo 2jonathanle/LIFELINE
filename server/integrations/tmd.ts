@@ -1,7 +1,7 @@
 // Thailand Meteorological Department (TMD) weather — https://data.tmd.go.th
 // Requires OAuth2 client credentials (free registration at data.tmd.go.th).
 // Without TMD_CLIENT_ID / TMD_CLIENT_SECRET the feed is honestly 'unavailable'.
-import type { DataSourceMetadata, WeatherState } from '../../src/shared/types.ts';
+import type { DataSourceMetadata, WeatherState, WeatherWarning } from '../../src/shared/types.ts';
 
 const TOKEN_URL = 'https://data.tmd.go.th/oauth/token';
 const API_URL = 'https://data.tmd.go.th/api/index1.php';
@@ -50,6 +50,7 @@ export async function fetchTmdWeather(): Promise<{ weather: WeatherState | null;
         windKmh,
         windFromDeg: 250, // TMD gives direction per station; default NW monsoon season
         storms: [],
+        warnings: [],
       },
       meta: {
         ...base,
@@ -61,5 +62,50 @@ export async function fetchTmdWeather(): Promise<{ weather: WeatherState | null;
     };
   } catch (err) {
     return { weather: null, meta: { ...base, status: 'unavailable', retrievedAt: new Date().toISOString(), note: `TMD request failed: ${String(err)}` } };
+  }
+}
+
+/**
+ * TMD weather warnings. High-severity warnings over a province hold drone
+ * missions there (see engine.tryDispatch). Without credentials: none, honestly.
+ */
+export async function fetchTmdWarnings(): Promise<{ warnings: WeatherWarning[]; meta: DataSourceMetadata }> {
+  const id = process.env.TMD_CLIENT_ID;
+  const secret = process.env.TMD_CLIENT_SECRET;
+  const base: Omit<DataSourceMetadata, 'status' | 'retrievedAt'> = {
+    source: 'Thailand Meteorological Department — weather warnings (data.tmd.go.th)',
+    sourceUrl: API_URL,
+    isSimulated: false,
+    note: 'Requires free TMD OAuth2 registration (TMD_CLIENT_ID / TMD_CLIENT_SECRET).',
+  };
+  if (!id || !secret) {
+    return { warnings: [], meta: { ...base, status: 'unavailable', note: 'No TMD credentials configured.' } };
+  }
+  try {
+    const token = (await fetchJson(TOKEN_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}` },
+      body: 'grant_type=client_credentials',
+    })) as { access_token: string };
+    const data = (await fetchJson(`${API_URL}/warning`, {
+      headers: { authorization: `Bearer ${token.access_token}` },
+    })) as { warnings?: { Province?: { Name_EN?: string }; Severity?: string; Header?: string; PublishDate?: string }[] } | { data?: unknown };
+    const list = (data as { warnings?: unknown[] }).warnings ?? [];
+    const warnings: WeatherWarning[] = (list as { Province?: { Name_EN?: string }; Severity?: string; Header?: string; PublishDate?: string }[])
+      .filter((w) => (w.Province?.Name_EN ?? '').toLowerCase().includes('hong son'))
+      .map((w) => ({
+        source: 'TMD warning',
+        province: w.Province?.Name_EN ?? 'Mae Hong Son',
+        severity: (w.Severity ?? 'low').toLowerCase() === 'high' ? 'high' : (w.Severity ?? 'low').toLowerCase() === 'medium' ? 'medium' : 'low',
+        text: w.Header ?? 'weather warning',
+        observedAt: w.PublishDate,
+        isSimulated: false,
+      }));
+    return {
+      warnings,
+      meta: { ...base, status: 'live', retrievedAt: new Date().toISOString(), note: `${warnings.length} active warning(s) for Mae Hong Son; high-severity holds missions.` },
+    };
+  } catch (err) {
+    return { warnings: [], meta: { ...base, status: 'unavailable', retrievedAt: new Date().toISOString(), note: `TMD warning request failed: ${String(err)}` } };
   }
 }

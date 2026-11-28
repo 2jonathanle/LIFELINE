@@ -59,6 +59,7 @@ const hospitals: Hospital[] = [
     coordinates: [98.4377, 19.3615],
     kind: 'hospital',
     roadAccess: true,
+    province: 'Mae Hong Son',
     urgency: 0,
     provenance: OSM_PROVENANCE,
     inventory: inv({
@@ -78,6 +79,7 @@ const hospitals: Hospital[] = [
     coordinates: [97.9363, 18.8306],
     kind: 'hospital',
     roadAccess: true,
+    province: 'Mae Hong Son',
     urgency: 0,
     provenance: OSM_PROVENANCE,
     inventory: inv({
@@ -97,6 +99,7 @@ const hospitals: Hospital[] = [
     coordinates: [97.9430, 18.3799],
     kind: 'hospital',
     roadAccess: true,
+    province: 'Mae Hong Son',
     urgency: 0,
     provenance: OSM_PROVENANCE,
     // insulin low: 2 units / 0.4 per hour = 5h -> predictive dispatch demo
@@ -117,6 +120,7 @@ const hospitals: Hospital[] = [
     coordinates: [97.9412, 18.1628],
     kind: 'hospital',
     roadAccess: true,
+    province: 'Mae Hong Son',
     urgency: 0,
     provenance: OSM_PROVENANCE,
     inventory: inv({
@@ -136,6 +140,7 @@ const hospitals: Hospital[] = [
     coordinates: [97.9314, 17.9642],
     kind: 'hospital',
     roadAccess: true,
+    province: 'Mae Hong Son',
     urgency: 0,
     provenance: OSM_PROVENANCE,
     inventory: inv({
@@ -155,6 +160,7 @@ const hospitals: Hospital[] = [
     coordinates: [98.2261, 17.2299],
     kind: 'hospital',
     roadAccess: true,
+    province: 'Mae Hong Son',
     urgency: 0,
     provenance: OSM_PROVENANCE,
     inventory: inv({
@@ -234,6 +240,7 @@ export function thailandDemoWorld(): WorldState {
     weather: {
       windKmh: 12,
       windFromDeg: 250,
+      warnings: [],
       storms: [
         {
           // sits on the direct Mae Hong Son -> Pai route; the demo activates it mid-flight

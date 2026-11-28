@@ -10,7 +10,7 @@ import { LogisticsEngine } from '../src/engine/index.ts';
 import type { ItemId, OperatingMode, WorldState } from '../src/shared/types.ts';
 import { thailandDemoWorld } from '../src/shared/region.ts';
 import { loadRealWorldData } from './services/realWorld.ts';
-import { buildRealWorldWorld } from './worldBuilder.ts';
+import { buildRealWorldWorld, enhanceDemoWorld } from './worldBuilder.ts';
 
 const DEFAULT_SPEED = 5; // sim-minutes per real second
 const MODES: OperatingMode[] = ['demo', 'real-world'];
@@ -28,9 +28,11 @@ export function createApp() {
     timer: null as ReturnType<typeof setInterval> | null,
   };
 
-  function rebuildWorld(mode: OperatingMode, world?: WorldState): void {
+  async function rebuildWorld(mode: OperatingMode, world?: WorldState): Promise<void> {
     box.mode = mode;
-    box.engine = new LogisticsEngine(world ?? thailandDemoWorld());
+    const w = world ?? thailandDemoWorld();
+    if (mode === 'demo') await enhanceDemoWorld(w); // real OSRM road table when reachable
+    box.engine = new LogisticsEngine(w);
   }
 
   const statePayload = () => ({
@@ -56,10 +58,10 @@ export function createApp() {
     }
     try {
       if (mode === 'demo') {
-        rebuildWorld('demo', thailandDemoWorld());
+        await rebuildWorld('demo', thailandDemoWorld());
       } else {
         const data = await loadRealWorldData();
-        rebuildWorld('real-world', buildRealWorldWorld(data));
+        await rebuildWorld('real-world', await buildRealWorldWorld(data));
       }
       return res.json({ ok: true, mode: box.mode, dataSources: box.engine.state.dataSources, state: statePayload() });
     } catch (err) {
@@ -76,7 +78,9 @@ export function createApp() {
     try {
       if (box.mode === 'real-world') {
         const data = await loadRealWorldData();
-        rebuildWorld('real-world', buildRealWorldWorld(data));
+        await rebuildWorld('real-world', await buildRealWorldWorld(data));
+      } else {
+        await rebuildWorld('demo', thailandDemoWorld());
       }
       res.json({ ok: true, mode: box.mode, dataSources: box.engine.state.dataSources });
     } catch (err) {
@@ -156,10 +160,19 @@ export function createApp() {
     res.json({ ok: true, speed: box.speed });
   });
 
-  app.post('/api/simulation/reset', (_req, res) => {
-    rebuildWorld(box.mode, box.mode === 'demo' ? thailandDemoWorld() : undefined);
-    box.speed = DEFAULT_SPEED;
-    res.json({ ok: true, state: statePayload() });
+  app.post('/api/simulation/reset', async (_req, res) => {
+    try {
+      if (box.mode === 'real-world') {
+        const data = await loadRealWorldData();
+        await rebuildWorld('real-world', await buildRealWorldWorld(data));
+      } else {
+        await rebuildWorld('demo', thailandDemoWorld());
+      }
+      box.speed = DEFAULT_SPEED;
+      res.json({ ok: true, state: statePayload() });
+    } catch (err) {
+      res.status(500).json({ error: `reset failed: ${String(err)}` });
+    }
   });
 
   // 404 + error handler

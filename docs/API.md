@@ -20,8 +20,8 @@ only **reads** state (poll `GET /api/state` every ~200 ms) and **triggers** scen
 
 | Mode | Data | Use |
 |---|---|---|
-| `demo` (default) | Local Thailand dataset: real OSM-verified facility coordinates + explicitly simulated inventory/drones/weather/emergencies. Works offline, deterministic. | Hackathon presentation |
-| `real-world` | Live Thai public datasets where accessible (OSM facilities; TMD weather, GISTDA floods, MOPH registry need API keys — see env vars). Inventory/drones/missions stay simulated and labelled. Unavailable feeds are reported honestly, never silently replaced with demo data. | Exploring real Thai data |
+| `demo` (default) | Local Thailand dataset: real OSM-verified facility coordinates + explicitly simulated inventory/drones/weather/emergencies. Works offline, deterministic. Real OSRM road distances are fetched when reachable, else labelled `haversine-estimate`. | Hackathon presentation |
+| `real-world` | Live Thai public datasets where accessible: OSM facilities (no key), **OSRM real road routing** (no key), TMD weather + warnings, GISTDA flood polygons, MOPH registry (need API keys — see env vars). Real flood polygons set `roadAccess=false` on facilities inside them; high-severity TMD warnings over a province **hold missions** (`mission_held` event). Inventory/drones/missions stay simulated and labelled. Unavailable feeds are reported honestly, never silently replaced with demo data. | Exploring real Thai data |
 
 Mode + provenance are owned by the backend and exposed in `/api/state` as
 `mode` and `dataSources: DataSourceMetadata[]` (`status: live | cached | stale |
@@ -103,5 +103,8 @@ curl -X POST localhost:4000/api/simulation/reset        # reproducible reset
 | `PORT` | backend port (default 4000) | — |
 | `FETCH_TIMEOUT_MS` | external fetch timeout | 15000 |
 
-Facility geography is real (OpenStreetMap, © ODbL). Aircraft, inventories, weather
-thresholds, emergencies and timings are simulated unless a live feed above is configured.
+Facility geography is real (OpenStreetMap, © ODbL). Road times are real OSRM driving
+durations when the router is reachable (`roadEstimateSource: "osrm-live"` on each
+facility, `roadMinutesByHub` per hub), otherwise haversine×1.7 estimates labelled
+`"haversine-estimate"`. Aircraft, inventories, weather thresholds, emergencies and
+timings are simulated unless a live feed above is configured.

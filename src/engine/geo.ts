@@ -122,6 +122,31 @@ export function pathHitsStorm(path: LngLat[], storm: StormCell): boolean {
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// Point-in-polygon (for real flood polygons from GISTDA etc.)
+// ---------------------------------------------------------------------------
+
+/** Ray-casting point-in-ring. ring: [[lng,lat],...]; point: [lng,lat]. */
+export function pointInRing(point: LngLat, ring: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > point[1] !== yj > point[1] &&
+        point[0] < ((xj - xi) * (point[1] - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+export function pointInPolygon(point: LngLat, polygon: [number, number][][]): boolean {
+  if (polygon.length === 0) return false;
+  if (!pointInRing(point, polygon[0])) return false;
+  for (let i = 1; i < polygon.length; i++) if (pointInRing(point, polygon[i])) return false; // hole
+  return true;
+}
+
 /**
  * Plan a route from -> to that avoids every active storm (with margin).
  * Greedy perpendicular detour around the blocking cell, re-checked each pass.

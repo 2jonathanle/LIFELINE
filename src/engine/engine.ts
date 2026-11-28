@@ -65,6 +65,7 @@ export class LogisticsEngine {
   private eventLog: EngineEvent[] = [];
   private nav = new Map<string, Nav>();
   private pending: DispatchRequest[] = [];
+  private heldNotified = new Set<DispatchRequest>();
   private missionCounter = 1;
   private lastPredictiveMin = -10;
   private predictedRecently = new Map<string, number>();
@@ -313,7 +314,9 @@ export class LogisticsEngine {
       }
       mission.status = 'delivered';
       mission.deliveredAtMin = this.state.timeMin;
-      const road = roadMinutes(hub.coordinates, h.coordinates, h.roadAccess);
+      const road = !h.roadAccess
+        ? null
+        : (h.roadMinutesByHub?.[hub.id] ?? roadMinutes(hub.coordinates, h.coordinates, true));
       const flightMin = this.state.timeMin - mission.createdAtMin;
       const saved = road !== null ? road - flightMin : null;
       this.state.stats.deliveriesCompleted += 1;
@@ -377,6 +380,21 @@ export class LogisticsEngine {
   private tryDispatch(req: DispatchRequest): Mission | null {
     const hospital = this.hospital(req.hospitalId);
     if (!hospital) return null;
+    // official weather warning over the facility's province -> hold the mission
+    const warning = this.state.weather.warnings.find(
+      (w) => w.severity === 'high' && hospital.province === w.province,
+    );
+    if (warning && !this.heldNotified.has(req)) {
+      this.heldNotified.add(req);
+      this.emit({
+        type: 'mission_held',
+        atMin: this.state.timeMin,
+        hospitalId: hospital.id,
+        reason: `${warning.source} warning (${warning.severity}) over ${warning.province}: "${warning.text}" — holding dispatch to ${hospital.name}`,
+        severity: warning.severity,
+      });
+    }
+    if (warning) return null; // stay pending; retried on later ticks
     const assignment = chooseAssignment(
       this.state.hubs,
       this.state.drones,

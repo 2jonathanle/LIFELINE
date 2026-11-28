@@ -1,10 +1,13 @@
-// Builds a WorldState for REAL-WORLD mode: real Thai facility coordinates +
-// real weather where available, combined with explicitly simulated inventory /
-// drones / hubs. Same engine, same algorithms — only the data inputs differ.
-import type { DataSourceMetadata, Hospital, ItemId, StockLevel, WorldState } from '../src/shared/types.ts';
+// Builds a WorldState for REAL-WORLD mode: real Thai facility coordinates,
+// real OSM road distances, real GISTDA flood areas (cut roadAccess) and real
+// TMD warnings (hold missions) — combined with explicitly simulated inventory,
+// drones and emergencies. Same engine, same algorithms; only inputs differ.
+import type { Hospital, ItemId, StockLevel, WorldState } from '../src/shared/types.ts';
 import { thailandDemoWorld } from '../src/shared/region.ts';
 import type { RealWorldData } from './services/realWorld.ts';
 import type { OsmFacility } from './integrations/osm.ts';
+import { pointInFloodArea } from './services/floodAreas.ts';
+import { buildRoadTable } from './services/roadRouting.ts';
 
 // Thailand bounding box for coordinate validation (lng, lat)
 const THAILAND = { minLng: 97, maxLng: 106, minLat: 5, maxLat: 21 };
@@ -41,7 +44,7 @@ function simulatedInventory(f: OsmFacility): Record<ItemId, StockLevel> {
   return out;
 }
 
-export function buildRealWorldWorld(data: RealWorldData): WorldState {
+export async function buildRealWorldWorld(data: RealWorldData): Promise<WorldState> {
   const base = thailandDemoWorld(); // reuses hypothetical hubs, drones, storm geometry
 
   // real facilities, deduped by name, validated to be inside Thailand, capped
@@ -59,6 +62,7 @@ export function buildRealWorldWorld(data: RealWorldData): WorldState {
       coordinates: f.coordinates,
       kind: f.kind,
       roadAccess: true,
+      province: 'Mae Hong Son',
       urgency: 0,
       provenance: osmMeta ? { ...osmMeta, note: `Facility record: ${osmMeta.note ?? 'OSM'}` } : undefined,
       inventory: simulatedInventory(f),
@@ -69,19 +73,36 @@ export function buildRealWorldWorld(data: RealWorldData): WorldState {
     facilities.push(...base.hospitals.slice(0, 3));
   }
 
+  // REAL flood areas -> cut road access for facilities inside them
+  for (const h of facilities) {
+    const hit = data.floodAreas.find((a) => pointInFloodArea(h.coordinates, a));
+    if (hit) h.roadAccess = false;
+  }
+
+  // real OSM road distances hub -> facility (fallback: haversine estimate)
+  const osrmMeta = await buildRoadTable(base.hubs, facilities);
+
   const weather = data.weather
-    ? { windKmh: data.weather.windKmh, windFromDeg: data.weather.windFromDeg, storms: base.weather.storms }
-    : base.weather;
+    ? { windKmh: data.weather.windKmh, windFromDeg: data.weather.windFromDeg, storms: base.weather.storms, warnings: data.warnings }
+    : { ...base.weather, warnings: data.warnings };
 
   return {
     ...base,
     mode: 'real-world',
     hospitals: facilities,
     weather,
-    dataSources: data.dataSources,
+    dataSources: [...data.dataSources, osrmMeta],
     missions: [],
     explanations: [],
     stats: { missionsDispatched: 0, deliveriesCompleted: 0, predictiveDispatches: 0, totalTimeSavedMin: 0 },
     timeMin: 0,
   };
+}
+
+/** Demo mode enhancement: real OSRM road table when reachable (offline-safe). */
+export async function enhanceDemoWorld(world: WorldState): Promise<void> {
+  const osrmMeta = await buildRoadTable(world.hubs, world.hospitals);
+  if (osrmMeta.status === 'live') {
+    world.dataSources = [...world.dataSources.filter((d) => !d.source.includes('OSRM')), osrmMeta];
+  }
 }

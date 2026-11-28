@@ -34,6 +34,8 @@ function EventLine({ e }: { e: EngineEvent }) {
       return <li className="text-amber-700">[{t}] 🔁 DIVERT {e.abortedMissionId} preempted</li>;
     case 'mission_aborted':
       return <li className="text-red-700">[{t}] ⚠ ABORT {e.missionId}: {e.reason}</li>;
+    case 'mission_held':
+      return <li className="text-amber-700">[{t}] ⏸ HELD at {e.hospitalId}: {e.reason}</li>;
     case 'delivered':
       return <li className="text-emerald-700">[{t}] ✅ DELIVERED {e.mission.id} at {e.mission.hospitalId}{e.timeSavedMin !== null ? ` — saved ${fmtMin(e.timeSavedMin)} vs road` : ' — road cut off'}</li>;
     case 'drone_returned':

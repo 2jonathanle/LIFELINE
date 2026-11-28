@@ -46,6 +46,13 @@ export interface Hospital {
   urgency: number;
   /** false => road cut off (flood/landslide); road ETA becomes unavailable */
   roadAccess: boolean;
+  province?: string;
+  /**
+   * Real road minutes from each hub (OSRM routing over the real road network),
+   * when available. Falls back to a haversine-based estimate otherwise.
+   */
+  roadMinutesByHub?: Record<string, number>;
+  roadEstimateSource?: 'osrm-live' | 'haversine-estimate';
   /** where this facility record came from (real dataset vs illustrative) */
   provenance?: DataSourceMetadata;
 }
@@ -106,11 +113,22 @@ export interface StormCell {
   active: boolean;
 }
 
+/** Official weather warning (e.g. TMD) — can hold missions in the affected province. */
+export interface WeatherWarning {
+  source: string;
+  province: string;
+  severity: 'low' | 'medium' | 'high';
+  text: string;
+  observedAt?: string;
+  isSimulated: boolean;
+}
+
 export interface WeatherState {
   windKmh: number;
   /** meteorological: direction the wind blows FROM, degrees */
   windFromDeg: number;
   storms: StormCell[];
+  warnings: WeatherWarning[];
 }
 
 export interface DecisionExplanation {
@@ -200,6 +218,7 @@ export type EngineEvent =
       explanation: DecisionExplanation;
     }
   | { type: 'mission_aborted'; atMin: number; missionId: string; reason: string }
+  | { type: 'mission_held'; atMin: number; hospitalId: string; reason: string; severity: string }
   | {
       type: 'delivered';
       atMin: number;

@@ -1,6 +1,7 @@
 // GISTDA disaster / flood open API — https://disaster.gistda.or.th/v2/services/open-api
 // Requires an API key (GISTDA_API_KEY). Without it the feed is honestly 'unavailable'.
 import type { DataSourceMetadata } from '../../src/shared/types.ts';
+import { extractFloodAreas, type FloodArea } from '../services/floodAreas.ts';
 
 const API = 'https://disaster.gistda.or.th/v2/services/open-api';
 
@@ -16,7 +17,7 @@ async function fetchJson(url: string, apiKey: string, timeoutMs = Number(process
   }
 }
 
-export async function fetchGistdaFloods(): Promise<{ floods: unknown[]; meta: DataSourceMetadata }> {
+export async function fetchGistdaFloods(): Promise<{ floods: unknown[]; floodAreas: FloodArea[]; meta: DataSourceMetadata }> {
   const key = process.env.GISTDA_API_KEY;
   const base: Omit<DataSourceMetadata, 'status' | 'retrievedAt'> = {
     source: 'GISTDA — Geoinformatics and Space Technology Development Agency, flood services',
@@ -25,7 +26,7 @@ export async function fetchGistdaFloods(): Promise<{ floods: unknown[]; meta: Da
     note: 'Requires GISTDA_API_KEY (registration at disaster.gistda.or.th).',
   };
   if (!key) {
-    return { floods: [], meta: { ...base, status: 'unavailable', note: 'No GISTDA_API_KEY configured.' } };
+    return { floods: [], floodAreas: [], meta: { ...base, status: 'unavailable', note: 'No GISTDA_API_KEY configured.' } };
   }
   try {
     // one-day flood observation layer
@@ -33,9 +34,10 @@ export async function fetchGistdaFloods(): Promise<{ floods: unknown[]; meta: Da
     const features = Array.isArray(data) ? data : (data as { features?: unknown[] }).features ?? [];
     return {
       floods: features,
+      floodAreas: extractFloodAreas(features),
       meta: { ...base, status: 'live', retrievedAt: new Date().toISOString(), note: `${features.length} flood observation features (1-day layer).` },
     };
   } catch (err) {
-    return { floods: [], meta: { ...base, status: 'unavailable', retrievedAt: new Date().toISOString(), note: `GISTDA request failed: ${String(err)}` } };
+    return { floods: [], floodAreas: [], meta: { ...base, status: 'unavailable', retrievedAt: new Date().toISOString(), note: `GISTDA request failed: ${String(err)}` } };
   }
 }
