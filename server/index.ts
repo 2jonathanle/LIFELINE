@@ -131,6 +131,7 @@ export function createApp() {
     const q = req.query as Record<string, string | undefined>;
     const bbox = q.bbox ? (q.bbox.split(',').map(Number) as [number, number, number, number]) : undefined;
     if (bbox && bbox.some((n) => !Number.isFinite(n))) return res.status(400).json({ error: 'bbox must be minLng,minLat,maxLng,maxLat' });
+    const layer = q.layer === 'unverified' || q.layer === 'all' ? q.layer : 'verified';
     const result = queryDirectory({
       province: q.province,
       q: q.q,
@@ -138,6 +139,8 @@ export function createApp() {
       ownership: q.ownership,
       hasCoords: q.hasCoords === undefined ? undefined : q.hasCoords === 'true',
       bbox,
+      layer,
+      includeSuspectedDuplicates: q.includeSuspectedDuplicates === 'true',
       page: Math.max(0, Number(q.page ?? 0)),
       pageSize: Math.min(500, Math.max(1, Number(q.pageSize ?? 50))),
     });
@@ -294,7 +297,7 @@ if (isMain) {
   const port = Number(process.env.PORT ?? 4000);
   const { app, start } = createApp();
   loadBundledDirectory().then(({ stats }) => {
-    console.log(`National directory loaded: ${stats.totalRecords} facility records (${stats.hospitals} hospitals), ${Object.keys(stats.byProvince).length} provinces, ${stats.duplicatesRemoved} duplicates removed`);
+    console.log(`National directory loaded: ${stats.totalMappedRecords} mapped records → ${stats.directoryRecords} verified directory (${stats.hospitals} hospitals, ${stats.clinics} clinics, ${stats.doctors} doctors), ${stats.unverifiedRecords} unverified-layer, ${stats.suspectedDuplicates} suspected duplicates, ${stats.provincesCovered} provinces`);
   });
   start();
   app.listen(port, () => {

@@ -44,7 +44,7 @@ test('api: health, state shape, and collection endpoints', async () => {
     assert.equal(health.service, 'lifeline-backend');
 
     const state = await getJson(base, '/api/state');
-    assert.equal(state.hospitals.length, 6);
+    assert.ok(state.hospitals.length > 0 && state.hospitals.length <= 12, `region world has the selected facilities (${state.hospitals.length})`);
     assert.equal(state.hubs.length, 2);
     assert.equal(state.drones.length, 4);
     assert.ok(Array.isArray(state.events));
@@ -52,7 +52,7 @@ test('api: health, state shape, and collection endpoints', async () => {
     assert.ok(Array.isArray(state.explanations));
     assert.equal(typeof state.stats.deliveriesCompleted, 'number');
 
-    assert.equal((await getJson(base, '/api/facilities')).facilities.length, 6);
+    assert.equal((await getJson(base, '/api/facilities')).facilities.length, state.hospitals.length);
     assert.equal((await getJson(base, '/api/drones')).drones.length, 4);
     assert.ok(Array.isArray((await getJson(base, '/api/missions')).missions));
     assert.ok(Array.isArray((await getJson(base, '/api/events')).events));

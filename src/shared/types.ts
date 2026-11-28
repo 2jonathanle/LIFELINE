@@ -172,40 +172,73 @@ export type OperatingMode = 'demo' | 'real-world';
 // Nationwide healthcare directory (real records, independent of the sim region)
 // ---------------------------------------------------------------------------
 
-export type FacilityCategory = 'hospital' | 'clinic' | 'primary-care';
+export type FacilityCategory = 'hospital' | 'clinic' | 'doctors' | 'health-centre' | 'other';
+
+/** How we know a coordinate is inside Thailand (authoritative boundary > bbox). */
+export type CoordVerification = 'verified-inside-thailand' | 'suspected-outside-thailand' | 'missing' | 'unverified';
+
+/** How the province assignment was derived — never present estimates as verified. */
+export type ProvinceSource = 'osm-addr-tag' | 'boundary-point-in-polygon' | 'nearest-capital-estimated';
+
+/**
+ * Public directory layer vs. data-quality layer. Unnamed / unverifiable records
+ * are retained in the 'unverified' layer and excluded from the default directory
+ * and from headline hospital statistics.
+ */
+export type DirectoryLayer = 'verified' | 'unverified';
 
 export interface NationalFacility {
-  id: string;
-  name: string;
+  id: string; // preserved source id (e.g. osm_node_123); merged records keep all refs in osmRefs
+  osmType?: string;
+  osmId?: string;
+  osmRefs?: string[]; // all OSM objects merged into this record (when merged by HCODE)
+  name: string; // '(unnamed)' when the source has no name
+  named: boolean;
   nameTh?: string;
+  nameEn?: string;
   coordinates?: LngLat;
-  coordsVerified: boolean;
+  coordsStatus: CoordVerification;
   category: FacilityCategory;
+  categorySource: string; // which source tag drove the classification
   ownership: 'public' | 'private' | 'unknown';
   operator?: string;
   province: string;
+  provinceSource: ProvinceSource;
   district?: string;
   beds?: number;
-  hcode?: string;
+  hcode?: string; // official MOPH HCODE when the source provides one
   status: 'registered' | 'unknown';
+  suspectedDuplicateOf?: string; // id of the likely primary record (flagged, NOT auto-merged)
+  layer: DirectoryLayer;
   source: string;
   retrievedAt: string;
 }
 
 export interface DirectoryStats {
-  totalRecords: number;
+  totalMappedRecords: number; // every mapped OSM record, incl. unverified layer
+  directoryRecords: number; // default public-facing directory (named, verified in-country)
+  unverifiedRecords: number; // data-quality layer: unnamed and/or suspected-outside
   hospitals: number;
   clinics: number;
-  primaryCare: number;
+  doctors: number;
+  healthCentres: number;
+  otherFacilities: number;
+  hcodeIdentified: number; // records carrying an official HCODE
+  namedFacilities: number;
+  unnamedFacilities: number;
   publicFacilities: number;
   privateFacilities: number;
   unknownOwnership: number;
   verifiedCoordinates: number;
+  suspectedOutsideCoordinates: number;
   missingCoordinates: number;
-  duplicatesRemoved: number;
+  suspectedDuplicates: number; // flagged for review, kept in the data
+  duplicatesRemoved: number; // actually merged (same official HCODE)
   byProvince: Record<string, number>;
+  provincesCovered: number;
   sources: DataSourceMetadata[];
-  benchmarkNote: string;
+  coverageNote: string; // honest statement that OSM is not a national census
+  benchmarkNote: string; // MOPH 2024 benchmark, not a live count
 }
 
 /** Provenance/freshness for every dataset layer. */

@@ -3,14 +3,14 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "LIFELINE — intelligent medical logistics network (simulated). Person 2 owns src/engine + src/shared; Person 1 owns the map UI in src/app.",
+  "description": "LIFELINE \u2014 intelligent medical logistics network (simulated). Person 2 owns src/engine + src/shared; Person 1 owns the map UI in src/app.",
   "scripts": {
     "dev": "vite",
     "server": "node --env-file-if-exists=.env server/index.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "sim": "node src/demo/run.ts",
-    "test": "node --test test/"
+    "test": "node --test --test-concurrency=2"
   },
   "dependencies": {
     "cors": "^2.8.6",

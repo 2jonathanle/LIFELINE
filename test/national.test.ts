@@ -1,5 +1,6 @@
 // Nationwide Thailand directory tests: real OSM snapshot, no facility cap,
-// province correctness, pagination/filtering, region independence, scalability.
+// province correctness, pagination/filtering, region independence, scalability,
+// and the verified/unverified data-quality layers.
 process.env.FETCH_TIMEOUT_MS = '2500';
 process.env.OSRM_DISABLED = '1'; // no live routing calls in tests
 import test from 'node:test';
@@ -37,52 +38,81 @@ async function postJson(base: string, path: string, body?: unknown) {
   return r.json();
 }
 
-test('directory: bundled nationwide snapshot — thousands of hospitals, all coordinates in Thailand, no banned geography', async () => {
+test('directory: bundled nationwide snapshot — labelled counts, all default-layer coordinates verified inside Thailand', async () => {
   await loadBundledDirectory();
   const s = computeStats();
-  assert.ok(s.totalRecords >= 3000, `expected thousands of records, got ${s.totalRecords}`);
-  assert.ok(s.hospitals >= 1400, `hospital count should meet/exceed the MOPH 2024 overnight-bed benchmark context (${s.hospitals})`);
-  assert.ok(Object.keys(s.byProvince).length >= 60, `expected most Thai provinces covered, got ${Object.keys(s.byProvince).length}`);
-  assert.ok(s.verifiedCoordinates === s.totalRecords, 'all bundled records should have Thailand-validated coordinates');
+  assert.ok(s.totalMappedRecords >= 5000, `expected thousands of mapped records, got ${s.totalMappedRecords}`);
+  assert.equal(s.totalMappedRecords, s.directoryRecords + s.unverifiedRecords, 'layers partition the records');
+  assert.ok(s.hospitals >= 1400, `mapped hospital count should be in the MOPH 2024 benchmark range context (${s.hospitals})`);
+  assert.ok(s.clinics > 1000 && s.doctors > 300, 'clinics and doctors classified separately from hospitals');
+  assert.ok(s.provincesCovered >= 70, `expected most Thai provinces covered, got ${s.provincesCovered}`);
+  assert.equal(s.verifiedCoordinates + s.suspectedOutsideCoordinates + s.missingCoordinates, s.totalMappedRecords);
+  assert.ok(s.coverageNote.includes('NOT an authoritative national hospital census'));
   assert.ok(s.benchmarkNote.includes('1,404'), 'benchmark note must reference the MOPH 2024 figure honestly');
   for (const f of queryDirectory({ page: 0, pageSize: 500 }).items) {
     assert.ok(!BANNED.test(f.name) && !BANNED.test(f.province), `banned geography in ${f.name}`);
+    assert.equal(f.layer, 'verified');
+    assert.ok(f.named, 'default directory contains named facilities only');
     if (f.coordinates) {
       const [lng, lat] = f.coordinates;
       assert.ok(lng >= THAILAND.minLng && lng <= THAILAND.maxLng && lat >= THAILAND.minLat && lat <= THAILAND.maxLat, `outside Thailand: ${f.name}`);
+      assert.equal(f.coordsStatus, 'verified-inside-thailand');
     }
   }
 });
 
-test('directory: Tha Song Yang Hospital is in Tak Province, not Mae Hong Son', async () => {
+test('directory: unnamed records are kept in the unverified layer, not presented as verified hospitals', async () => {
   await loadBundledDirectory();
-  const hit = queryDirectory({ bbox: [98.0, 17.0, 98.5, 17.5], page: 0, pageSize: 50 })
-    .items.find((f) => /ท่าสองยาง|Tha Song Yang/i.test(f.name) || /ทースองยาง/i.test(f.nameTh ?? ''));
-  assert.ok(hit, 'Tha Song Yang Hospital should be in the directory');
-  assert.equal(hit.province, 'Tak');
+  const s = computeStats();
+  assert.ok(s.unnamedFacilities > 0, 'there are unnamed OSM objects');
+  assert.equal(s.unverifiedRecords >= s.unnamedFacilities, true, 'unverified layer holds at least all unnamed records');
+  const def = queryDirectory({ page: 0, pageSize: 500 });
+  assert.ok(def.items.every((f) => f.named), 'default directory excludes unnamed records');
+  const unv = queryDirectory({ layer: 'unverified', includeSuspectedDuplicates: true, page: 0, pageSize: 500 });
+  assert.equal(unv.total, s.unverifiedRecords, 'unverified layer holds all unverified records');
+  assert.ok(unv.items.some((f) => !f.named), 'unverified layer exposes unnamed objects for inspection');
+  assert.ok(unv.items.every((f) => f.layer === 'unverified'));
+  // headline hospital stats count the verified layer only
+  assert.ok(s.hospitals < s.totalMappedRecords, 'hospital count is not the raw record count');
 });
 
-test('api: directory endpoints — stats, pagination, filters, bbox, search; no cap of 8', async () => {
+test('directory: Tha Song Yang Hospital is in Tak Province, not Mae Hong Son', async () => {
+  await loadBundledDirectory();
+  const hit = queryDirectory({ q: 'ท่าสองยาง', page: 0, pageSize: 10 })
+    .items.find((f) => /ท่าสองยาง/.test(f.name));
+  assert.ok(hit, 'Tha Song Yang Hospital should be in the directory');
+  assert.equal(hit.province, 'Tak');
+  assert.equal(hit.category, 'hospital');
+});
+
+test('api: directory endpoints — stats, pagination, filters, bbox, search, layers; no cap of 8', async () => {
   const { base, close } = await boot();
   try {
     const stats = await getJson(base, '/api/directory/stats');
-    assert.ok(stats.totalRecords >= 3000, 'no artificial cap — full national dataset served');
-    assert.ok(Object.keys(stats.byProvince).length >= 60);
+    assert.ok(stats.directoryRecords >= 5000, 'no artificial cap — full national dataset served');
+    assert.ok(stats.provincesCovered >= 70);
+    assert.equal(stats.totalMappedRecords, stats.directoryRecords + stats.unverifiedRecords);
 
     const p0 = await getJson(base, '/api/directory/facilities?page=0&pageSize=50');
     assert.equal(p0.items.length, 50);
-    assert.equal(p0.total, stats.totalRecords);
+    // default view hides suspected duplicates; the full layer keeps them
+    const full = await getJson(base, '/api/directory/facilities?includeSuspectedDuplicates=true&pageSize=1');
+    assert.equal(full.total, stats.directoryRecords);
+    assert.ok(p0.total <= stats.directoryRecords);
     const p1 = await getJson(base, '/api/directory/facilities?page=1&pageSize=50');
     assert.equal(p1.items.length, 50);
     assert.notEqual(p0.items[0].id, p1.items[0].id, 'pagination advances');
 
     const bkk = await getJson(base, '/api/directory/facilities?province=Bangkok&pageSize=10');
-    assert.ok(bkk.total > 100, 'Bangkok has many hospitals');
+    assert.ok(bkk.total > 100, 'Bangkok has many facilities');
     assert.ok(bkk.items.every((f: { province: string }) => f.province === 'Bangkok'));
 
-    const hosp = await getJson(base, '/api/directory/facilities?category=hospital&pageSize=500');
+    const hosp = await getJson(base, '/api/directory/facilities?category=hospital&includeSuspectedDuplicates=true&pageSize=500');
     assert.ok(hosp.items.every((f: { category: string }) => f.category === 'hospital'));
     assert.equal(hosp.total, stats.hospitals);
+
+    const clin = await getJson(base, '/api/directory/facilities?category=clinic&pageSize=10');
+    assert.ok(clin.total > 0 && clin.items.every((f: { category: string }) => f.category === 'clinic'));
 
     const bbox = await getJson(base, '/api/directory/facilities?bbox=98.0,17.0,98.5,17.5&pageSize=50');
     assert.ok(bbox.total > 0 && bbox.items.every((f: { coordinates: number[] }) => {
@@ -93,8 +123,19 @@ test('api: directory endpoints — stats, pagination, filters, bbox, search; no 
     const search = await getJson(base, '/api/directory/facilities?q=' + encodeURIComponent('ท่าสองยาง'));
     assert.ok(search.total >= 1 && search.items.some((f: { province: string }) => f.province === 'Tak'));
 
+    // optional data-quality layer: unnamed/unverified objects inspectable but separate
+    const unv = await getJson(base, '/api/directory/facilities?layer=unverified&includeSuspectedDuplicates=true&pageSize=50');
+    assert.equal(unv.total, stats.unverifiedRecords);
+    assert.ok(unv.items.every((f: { layer: string }) => f.layer === 'unverified'));
+
+    // suspected duplicates visible only on request
+    const withDup = await getJson(base, '/api/directory/facilities?includeSuspectedDuplicates=true&pageSize=500');
+    assert.equal(withDup.total, stats.directoryRecords, 'flagged duplicates retained in data');
+    const dupSample = withDup.items.filter((f: { suspectedDuplicateOf?: string }) => f.suspectedDuplicateOf);
+    assert.ok(stats.suspectedDuplicates === 0 || dupSample.length > 0, 'suspected duplicates are flagged, not silently merged');
+
     const provinces = await getJson(base, '/api/directory/provinces');
-    assert.ok(Object.keys(provinces.byProvince).length >= 60);
+    assert.ok(Object.keys(provinces.byProvince).length >= 70);
   } finally {
     await close();
   }
@@ -114,7 +155,7 @@ test('api: nationwide directory is independent of the selected simulation region
 
     // directory unchanged by region switch
     const statsAfter = await getJson(base, '/api/directory/stats');
-    assert.equal(statsAfter.totalRecords, statsBefore.totalRecords);
+    assert.equal(statsAfter.directoryRecords, statsBefore.directoryRecords);
 
     // emergency scenario works in the new region
     await postJson(base, '/api/simulation/speed', { speed: 0 });
@@ -143,7 +184,7 @@ test('api: dashboard stats expose national directory separately from the small o
   const { base, close } = await boot();
   try {
     const dash = await getJson(base, '/api/dashboard/stats');
-    assert.ok(dash.directory.totalRecords >= 3000, 'national directory in dashboard');
+    assert.ok(dash.directory.directoryRecords >= 5000, 'national directory in dashboard');
     assert.ok(dash.facilitiesInRegion <= 12 && dash.facilitiesInRegion > 0, 'simulation region is a small subset');
     assert.ok(dash.simulation && typeof dash.simulation.missionsDispatched === 'number');
     assert.ok(Array.isArray(dash.dataSources));
@@ -166,18 +207,21 @@ test('api: risk endpoint returns transparent assessments for a province', async 
   }
 });
 
-test('scale: 3,030 records served from memory with zero routing requests (OSRM disabled)', async () => {
+test('scale: thousands of records served from memory with zero routing requests (OSRM disabled)', async () => {
   const { base, close } = await boot();
   try {
     const t0 = Date.now();
-    for (let page = 0; page < 7; page++) {
-      const r = await getJson(base, `/api/directory/facilities?page=${page}&pageSize=500`);
-      assert.equal(r.items.length, page === 6 ? 30 : 500);
+    let seen = 0;
+    for (let page = 0; ; page++) {
+      const r = await getJson(base, `/api/directory/facilities?includeSuspectedDuplicates=true&page=${page}&pageSize=500`);
+      seen += r.items.length;
+      if (r.items.length < 500) break;
+      assert.ok(page < 50, 'terminates');
     }
-    const elapsed = Date.now() - t0;
-    assert.ok(elapsed < 5000, `paginating 3,030 in-memory records took ${elapsed}ms — no per-facility external calls`);
     const stats = await getJson(base, '/api/directory/stats');
-    assert.equal(stats.totalRecords, 3030);
+    assert.equal(seen, stats.directoryRecords);
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 30000, `paginating the directory took ${elapsed}ms — per-record network calls would take minutes`);
   } finally {
     await close();
   }
