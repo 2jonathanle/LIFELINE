@@ -108,6 +108,7 @@ npm run server
 | Var | Source | Without it |
 |---|---|---|
 | `GISTDA_API_KEY` | GISTDA disaster open API (disaster.gistda.or.th) | flood feed `unavailable` |
+| `GISTDA_API_PATH` | exact flood endpoint path from your GISTDA open-api docs (default `/flood/1day`) | default path |
 | `TMD_CLIENT_ID` / `TMD_CLIENT_SECRET` | Thailand Meteorological Department OAuth (data.tmd.go.th, free registration) | weather + warnings `unavailable` |
 | `MOPH_API_KEY` | MOPH open data / HCODE (opendata.moph.go.th) | facility registry `unavailable` (OSM used instead) |
 | `PORT` | backend port (default 4000) | — |

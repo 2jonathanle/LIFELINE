@@ -4,6 +4,8 @@ import type { DataSourceMetadata } from '../../src/shared/types.ts';
 import { extractFloodAreas, extractRoadClosures, type FloodArea } from '../services/floodAreas.ts';
 
 const API = 'https://disaster.gistda.or.th/v2/services/open-api';
+// Exact path from your GISTDA open-api documentation (portal account required):
+const FLOOD_PATH = process.env.GISTDA_API_PATH ?? '/flood/1day';
 
 async function fetchJson(url: string, apiKey: string, timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 15000)): Promise<unknown> {
   const ctrl = new AbortController();
@@ -29,8 +31,8 @@ export async function fetchGistdaFloods(): Promise<{ floods: unknown[]; floodAre
     return { floods: [], floodAreas: [], closures: [], meta: { ...base, status: "unavailable", note: "No GISTDA_API_KEY configured." } };
   }
   try {
-    // one-day flood observation layer
-    const data = (await fetchJson(`${API}/flood/1day`, key)) as { features?: unknown[] } | unknown[];
+    // one-day flood observation layer (path configurable via GISTDA_API_PATH)
+    const data = (await fetchJson(`${API}${FLOOD_PATH}`, key)) as { features?: unknown[] } | unknown[];
     const features = Array.isArray(data) ? data : (data as { features?: unknown[] }).features ?? [];
     return {
       floods: features,
