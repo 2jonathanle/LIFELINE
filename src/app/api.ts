@@ -4,6 +4,8 @@
 import type { ItemId, OperatingMode } from '../shared/types.ts';
 
 export interface BackendClient {
+  triggerFloodBlood(): Promise<void>;
+  setRegion(region: string): Promise<void>;
   triggerFlood(input: { hospitalId: string; cause: string }): Promise<void>;
   triggerEmergency(input: {
     hospitalId: string;
@@ -28,6 +30,8 @@ async function post(path: string, body?: unknown): Promise<void> {
 }
 
 export const backend: BackendClient = {
+  triggerFloodBlood: () => post('/api/scenarios/flood-blood'),
+  setRegion: (region) => post('/api/config/region', { region }),
   triggerFlood: (input) => post('/api/scenarios/flood', input),
   triggerEmergency: (input) => post('/api/scenarios/emergency', input),
   activateStorm: () => post('/api/scenarios/storm-cell'),

@@ -127,7 +127,7 @@ export function createApp() {
   app.get('/api/predictions', (_req, res) => res.json({ predictions: box.engine.getPredictions() }));
 
   // ------------------------------------------------------------ nationwide directory (paginated, no per-facility external calls)
-  app.get('/api/regions', (_req, res) => res.json({ regions: PROVINCES.map((p) => p.name), defaultRegion: 'Mae Hong Son' }));
+  app.get('/api/regions', (_req, res) => res.json({ regions: PROVINCES.map((p) => ({ name: p.name, capital: p.capital })), defaultRegion: 'Mae Hong Son' }));
   app.get('/api/directory/stats', (_req, res) => res.json(computeStats()));
   app.get('/api/directory/provinces', (_req, res) => res.json({ byProvince: computeStats().byProvince }));
   app.get('/api/directory/facilities', (req, res) => {

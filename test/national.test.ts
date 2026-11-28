@@ -146,7 +146,7 @@ test('api: nationwide directory is independent of the selected simulation region
   try {
     const statsBefore = await getJson(base, '/api/directory/stats');
     const regions = await getJson(base, '/api/regions');
-    assert.ok(regions.regions.includes('Tak') && regions.regions.includes('Mae Hong Son') && regions.regions.length === 77);
+    assert.ok(regions.regions.some((r: { name: string }) => r.name === 'Tak') && regions.regions.some((r: { name: string }) => r.name === 'Mae Hong Son') && regions.regions.length === 77);
 
     const sw = await postJson(base, '/api/config/region', { region: 'Tak' });
     assert.equal(sw.region, 'Tak');
