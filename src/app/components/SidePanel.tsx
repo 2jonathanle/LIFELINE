@@ -10,6 +10,87 @@ const fmtMin = (m: number): string => `${Math.floor(m / 60)}h ${String(Math.roun
 
 interface Region { name: string; capital: [number, number]; }
 
+/**
+ * Searchable province dropdown. The native <select> renders an unreadable blank
+ * popup under the dark OS theme in several browsers, so we use a custom panel:
+ * readable options, contrast, max height + scroll, distinct selected/hover,
+ * loading and error+retry states.
+ */
+function ProvinceSelect({
+  value,
+  regions,
+  loading,
+  error,
+  pending,
+  onRetry,
+  onChange,
+}: {
+  value: string;
+  regions: Region[];
+  loading: boolean;
+  error: string | null;
+  pending: boolean;
+  onRetry: () => void;
+  onChange: (r: Region) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const list = regions.filter((r) => r.name.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-60"
+      >
+        <span className="truncate">{pending ? 'Switching…' : value || 'Select province…'}</span>
+        <span className="ml-2 text-slate-500">{open ? '▲' : '▼'}</span>
+      </button>
+      {open && (
+        <div className="absolute z-30 mt-1 w-full rounded-md border border-slate-700 bg-[#10151d] p-1 shadow-2xl">
+          {loading && <div className="px-2 py-1.5 text-[11px] text-slate-500">Loading provinces…</div>}
+          {error && (
+            <div className="px-2 py-1.5 text-[11px]">
+              <div className="text-red-400">Failed to load provinces: {error}</div>
+              <button onClick={onRetry} className="mt-1 rounded bg-slate-700 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:bg-slate-600">Retry</button>
+            </div>
+          )}
+          {!loading && !error && (
+            <>
+              <input
+                autoFocus
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search 77 provinces…"
+                className="mb-1 w-full rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-600"
+              />
+              <ul className="max-h-56 overflow-y-auto">
+                {list.length === 0 && <li className="px-2 py-1 text-[11px] text-slate-600">no matches</li>}
+                {list.map((r) => (
+                  <li key={r.name}>
+                    <button
+                      type="button"
+                      onClick={() => { setOpen(false); setQ(''); onChange(r); }}
+                      className={`block w-full rounded px-2 py-1 text-left text-[11px] ${
+                        r.name === value
+                          ? 'bg-orange-500/80 font-bold text-black'
+                          : 'text-slate-300 hover:bg-slate-700 focus:bg-slate-700'
+                      }`}
+                    >
+                      {r.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface Props {
   state: WorldState;
   engine: BackendClient;
@@ -20,12 +101,41 @@ interface Props {
 
 export default function SidePanel({ state, engine, selectedId, onSelect, onFocusProvince }: Props) {
   const [regions, setRegions] = useState<Region[]>([]);
+  const [regionsLoading, setRegionsLoading] = useState(true);
+  const [regionsError, setRegionsError] = useState<string | null>(null);
+  const [regionPending, setRegionPending] = useState(false);
+  const [modeSwitching, setModeSwitching] = useState<null | 'demo' | 'real-world'>(null);
+  const [modeError, setModeError] = useState<string | null>(null);
   const selected = state.hospitals.find((h) => h.id === selectedId) ?? null;
   const activeMissions = state.missions.filter((m) => m.status === 'active');
 
-  useEffect(() => {
-    fetch('/api/regions').then((r) => r.json()).then((d) => setRegions(d.regions)).catch(() => {});
-  }, []);
+  const loadRegions = () => {
+    setRegionsLoading(true);
+    setRegionsError(null);
+    fetch('/api/regions')
+      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then((d) => { setRegions(d.regions); setRegionsLoading(false); })
+      .catch((e) => { setRegionsError(String(e)); setRegionsLoading(false); });
+  };
+  useEffect(loadRegions, []);
+
+  const switchMode = (m: 'demo' | 'real-world') => {
+    if (modeSwitching) return; // ignore repeated clicks while a switch is running
+    setModeSwitching(m);
+    setModeError(null);
+    engine.setMode(m)
+      .catch((e) => setModeError(`Switch to ${m} failed: ${String(e)}`))
+      .finally(() => setModeSwitching(null));
+  };
+
+  const changeRegion = (r: Region) => {
+    if (regionPending || r.name === state.region) return;
+    setRegionPending(true);
+    engine.setRegion(r.name)
+      .then(() => onFocusProvince(r))
+      .catch(() => {})
+      .finally(() => setRegionPending(false));
+  };
 
   return (
     <div className="flex h-full w-[340px] flex-col gap-2 overflow-y-auto border-l border-slate-800 bg-[#0b0e13] p-3 text-sm">
@@ -40,26 +150,35 @@ export default function SidePanel({ state, engine, selectedId, onSelect, onFocus
           {(['demo', 'real-world'] as const).map((m) => (
             <button
               key={m}
-              onClick={() => void engine.setMode(m)}
-              className={`rounded px-2 py-1 text-[10px] font-bold ${state.mode === m ? 'bg-orange-500 text-black' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}
+              disabled={modeSwitching !== null}
+              onClick={() => switchMode(m)}
+              className={`rounded px-2 py-1 text-[10px] font-bold disabled:opacity-60 ${
+                state.mode === m && modeSwitching === null
+                  ? 'bg-orange-500 text-black'
+                  : modeSwitching === m
+                    ? 'bg-orange-500/50 text-black'
+                    : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
+              }`}
             >
-              {m === 'demo' ? 'DEMO MODE' : 'REAL-WORLD DATA'}
+              {modeSwitching === m ? '⏳ SWITCHING…' : m === 'demo' ? 'DEMO MODE' : 'REAL-WORLD DATA'}
             </button>
           ))}
         </div>
+        {modeError && <div className="mt-1 rounded bg-red-950/70 px-2 py-1 text-[10px] text-red-400">{modeError}</div>}
+        {modeSwitching === null && state.mode && (
+          <div className="mt-1 text-[9px] font-bold text-emerald-500">✓ {state.mode.toUpperCase()} READY</div>
+        )}
         <div className="mt-2">
           <div className="panel-title mb-1">Operational region</div>
-          <select
-            className="w-full rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200"
+          <ProvinceSelect
             value={state.region}
-            onChange={(e) => {
-              const r = regions.find((x) => x.name === e.target.value);
-              void engine.setRegion(e.target.value);
-              onFocusProvince(r ?? null);
-            }}
-          >
-            {regions.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
-          </select>
+            regions={regions}
+            loading={regionsLoading}
+            error={regionsError}
+            pending={regionPending}
+            onRetry={loadRegions}
+            onChange={changeRegion}
+          />
         </div>
         <div className="mt-2 space-y-0.5">
           {state.dataSources.map((d, i) => (

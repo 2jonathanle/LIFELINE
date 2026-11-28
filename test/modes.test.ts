@@ -58,7 +58,15 @@ test('modes: real-world mode returns provenance statuses and stays in Thailand; 
     const rw = await post(base, '/api/config/mode', { mode: 'real-world' });
     assert.equal(rw.status, 200);
     assert.equal(rw.body.mode, 'real-world');
-    const sources = rw.body.dataSources;
+    // fast path responds immediately; real-world sources arrive via async enrichment — poll for them
+    let sources: any[] = rw.body.dataSources;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15000) {
+      const st = await get(base, '/api/state');
+      sources = st.dataSources;
+      if (sources.length >= 4 && sources.some((d: any) => d.source.includes('OpenStreetMap'))) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
     assert.ok(Array.isArray(sources) && sources.length >= 4);
     for (const d of sources) {
       assert.ok(['live', 'cached', 'stale', 'simulated', 'unavailable'].includes(d.status), `bad status ${d.status}`);

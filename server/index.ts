@@ -10,7 +10,7 @@ import { LogisticsEngine } from '../src/engine/index.ts';
 import type { DataSourceMetadata, ItemId, OperatingMode, WorldState } from '../src/shared/types.ts';
 import { thailandDemoWorld } from '../src/shared/region.ts';
 import { loadRealWorldData } from './services/realWorld.ts';
-import { buildRealWorldWorld, enhanceDemoWorld } from './worldBuilder.ts';
+import { buildRealWorldWorld } from './worldBuilder.ts';
 import {
   loadBundledDirectory,
   getDirectory,
@@ -24,6 +24,10 @@ import { loadElevationGrid } from '../src/engine/terrain.ts';
 import { assessFacility } from './services/vulnerabilityAssessment.ts';
 import { PROVINCES } from './data/provinces.ts';
 import type { FloodArea } from './services/floodAreas.ts';
+import { refreshRoadTable } from './services/roadRouting.ts';
+
+// Short, configurable timeout for external feeds — the demo must never hang on them.
+process.env.FETCH_TIMEOUT_MS ??= '6000';
 
 let lastFloodAreas: FloodArea[] | null = null;
 
@@ -46,26 +50,53 @@ export function createApp() {
     terrainReady: loadElevationGrid(), // bundled Mae Hong Son elevation grid (real DEM sampling)
   };
 
+  // Rebuild generation guard: only the newest rebuild may swap the live engine,
+  // so overlapping mode/region requests can never corrupt or replace newer state.
+  let rebuildGen = 0;
+
+  /**
+   * Fast path: build the operational world immediately from the bundled national
+   * directory with clearly-labelled haversine road estimates, and swap it in.
+   * In real-world mode, external feeds (weather/flood/OSM/OSRM) are loaded
+   * asynchronously afterwards and applied when they arrive (enrichRealWorld).
+   * Demo mode stays fully offline and deterministic — no external requests.
+   */
   async function rebuildWorld(mode: OperatingMode, world?: WorldState): Promise<void> {
-    box.mode = mode;
+    const gen = ++rebuildGen;
     if (world) {
-      box.engine = new LogisticsEngine(world);
+      if (gen === rebuildGen) box.engine = new LogisticsEngine(world);
       return;
     }
     await box.dirReady;
     await box.terrainReady;
-    // build the simulation world for the selected region from the directory
-    const rw = mode === 'real-world' ? await loadRealWorldData() : null;
-    lastFloodAreas = rw?.floodAreas ?? [];
-    const w = await buildRegionWorld(box.region, mode, {
-      floodAreas: rw?.floodAreas ?? [],
-      closures: rw?.closures ?? [],
-      warnings: rw?.warnings ?? [],
-      wind: rw?.weather ? { windKmh: rw.weather.windKmh, windFromDeg: rw.weather.windFromDeg } : undefined,
-      dataSources: rw ? [...rw.dataSources] : undefined,
-    });
-    if (mode === 'demo') await enhanceDemoWorld(w);
+    const w = await buildRegionWorld(box.region, mode, { deferRoads: true }); // instant, haversine-labelled
+    if (gen !== rebuildGen) return; // superseded by a newer request
+    box.mode = mode;
     box.engine = new LogisticsEngine(w);
+    if (mode === 'real-world') void enrichRealWorld(gen);
+  }
+
+  /** Background enrichment: real feeds with short timeouts, then re-swap if still current. */
+  async function enrichRealWorld(gen: number): Promise<void> {
+    try {
+      const rw = await loadRealWorldData();
+      if (gen !== rebuildGen) return;
+      lastFloodAreas = rw.floodAreas ?? [];
+      const w = await buildRegionWorld(box.region, 'real-world', {
+        floodAreas: rw.floodAreas ?? [],
+        closures: rw.closures ?? [],
+        warnings: rw.warnings ?? [],
+        wind: rw.weather ? { windKmh: rw.weather.windKmh, windFromDeg: rw.weather.windFromDeg } : undefined,
+        dataSources: [...rw.dataSources],
+        deferRoads: true, // real road times are patched in below, never blocking
+      });
+      if (gen !== rebuildGen) return;
+      box.engine = new LogisticsEngine(w);
+      // road times: patch the live world in the background (never blocking)
+      void refreshRoadTable(box.engine.state.hubs, box.engine.state.hospitals, gen, () => rebuildGen);
+    } catch {
+      // feeds unavailable — the fast world already labels estimates honestly
+    }
   }
 
   const statePayload = () => ({
@@ -109,7 +140,7 @@ export function createApp() {
         overpassMeta = await refreshFromOverpass(); // ONE bulk query, not per-facility
         await rebuildWorld('real-world');
       } else {
-        await rebuildWorld('demo');
+        await rebuildWorld('demo'); // offline: no external requests
       }
       res.json({ ok: true, mode: box.mode, directorySources: getDirectorySources(), overpass: overpassMeta, dataSources: box.engine.state.dataSources });
     } catch (err) {
@@ -157,11 +188,13 @@ export function createApp() {
     if (!PROVINCES.some((p) => p.name === region)) {
       return res.status(400).json({ error: `region must be one of Thailand's 77 provinces`, regions: PROVINCES.map((p) => p.name) });
     }
+    const prev = box.region;
     try {
-      box.region = region;
+      box.region = region; // rebuildWorld reads it; reverted on failure
       await rebuildWorld(box.mode);
       res.json({ ok: true, region: box.region, state: statePayload() });
     } catch (err) {
+      box.region = prev;
       res.status(500).json({ error: `failed to switch region: ${String(err)}` });
     }
   });

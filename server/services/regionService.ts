@@ -58,6 +58,10 @@ export async function buildRegionWorld(
     warnings?: WorldState['weather']['warnings'];
     wind?: { windKmh: number; windFromDeg: number | null };
     dataSources?: DataSourceMetadata[];
+    /** True = skip OSRM entirely; facilities keep labelled haversine estimates until
+     *  refreshRoadTable patches real road times in the background. Keeps DEMO MODE
+     *  fully offline and region/mode switches instant. */
+    deferRoads?: boolean;
   } = {},
 ): Promise<WorldState> {
   const prov = PROVINCES.find((p) => p.name === province);
@@ -169,8 +173,17 @@ export async function buildRegionWorld(
       });
     }
   }
-  // real road minutes for region hubs -> region facilities only (rate-limited, cached)
-  await buildRoadTable(hubs, world.hospitals);
+  // real road minutes for region hubs -> region facilities only (rate-limited, cached).
+  // With deferRoads the world ships instantly with labelled haversine estimates; the
+  // engine falls back to roadMinutes(..., true) until real OSRM values are patched in.
+  if (opts.deferRoads) {
+    for (const h of world.hospitals) {
+      h.roadMinutesByHub = {};
+      h.roadEstimateSource = 'haversine-estimate';
+    }
+  } else {
+    await buildRoadTable(hubs, world.hospitals);
+  }
   return world;
 }
 

@@ -18,7 +18,7 @@ const OVERPASS_HOSTS = [
 ];
 const UA = 'LIFELINE-hackathon-demo/1.0 (Thailand medical logistics demo)';
 
-async function fetchJson(url: string, body?: string, timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 20000)): Promise<unknown> {
+async function fetchJson(url: string, body?: string, timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 6000)): Promise<unknown> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -37,32 +37,33 @@ async function fetchJson(url: string, body?: string, timeoutMs = Number(process.
 
 async function viaOverpass(): Promise<OsmFacility[]> {
   const q = `[out:json][timeout:20];nwr["amenity"~"^(hospital|clinic)$"](${MAE_HONG_SON_BBOX});out center tags 200;`;
-  let lastErr = '';
-  for (const host of OVERPASS_HOSTS) {
-    try {
-      const data = (await fetchJson(host, `data=${encodeURIComponent(q)}`)) as { elements?: unknown[] };
-      const els = data.elements ?? [];
-      const out: OsmFacility[] = [];
-      for (const e of els as { tags?: Record<string, string>; lat?: number; lon?: number; center?: { lat: number; lon: number }; id?: number }[]) {
-        const t = e.tags ?? {};
-        const lat = e.lat ?? e.center?.lat;
-        const lon = e.lon ?? e.center?.lon;
-        if (!t.name || lat === undefined || lon === undefined) continue;
-        out.push({
-          id: `osm_${e.id ?? `${lat}_${lon}`}`,
-          name: t.name,
-          coordinates: [lon, lat],
-          kind: t.amenity === 'hospital' ? 'hospital' : 'clinic',
-          osmId: String(e.id ?? ''),
-        });
-      }
-      if (out.length > 0) return out;
-      lastErr = 'empty result';
-    } catch (err) {
-      lastErr = String(err);
+  // Try all mirrors CONCURRENTLY with short timeouts; first usable result wins.
+  const parse = (data: unknown): OsmFacility[] => {
+    const els = (data as { elements?: unknown[] }).elements ?? [];
+    const out: OsmFacility[] = [];
+    for (const e of els as { tags?: Record<string, string>; lat?: number; lon?: number; center?: { lat: number; lon: number }; id?: number }[]) {
+      const t = e.tags ?? {};
+      const lat = e.lat ?? e.center?.lat;
+      const lon = e.lon ?? e.center?.lon;
+      if (!t.name || lat === undefined || lon === undefined) continue;
+      out.push({
+        id: `osm_${e.id ?? `${lat}_${lon}`}`,
+        name: t.name,
+        coordinates: [lon, lat],
+        kind: t.amenity === 'hospital' ? 'hospital' : 'clinic',
+        osmId: String(e.id ?? ''),
+      });
     }
-  }
-  throw new Error(`overpass failed: ${lastErr}`);
+    return out;
+  };
+  const attempts = OVERPASS_HOSTS.map((host) =>
+    fetchJson(host, `data=${encodeURIComponent(q)}`).then(parse).then((out) => {
+      if (out.length > 0) return out;
+      throw new Error('empty result');
+    }),
+  );
+  const first = await Promise.any(attempts); // rejects only if ALL mirrors fail/timeout
+  return first;
 }
 
 async function viaNominatim(): Promise<OsmFacility[]> {
@@ -70,7 +71,7 @@ async function viaNominatim(): Promise<OsmFacility[]> {
   const data = (await fetchJson(
     `https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=20&countrycodes=th`,
     undefined,
-    15000,
+    Math.min(5000, Number(process.env.FETCH_TIMEOUT_MS ?? 6000)),
   )) as { lat: string; lon: string; display_name: string; type: string; class: string }[];
   return data
     .filter((r) => r.class === 'amenity' || r.class === 'building')
