@@ -7,6 +7,7 @@ const toRad = (d: number): number => (d * Math.PI) / 180;
 
 /** Headwind component (km/h) for a given travel heading. Positive = headwind. */
 export function headwindKmh(headingDeg: number, w: WeatherState): number {
+  if (w.windFromDeg === null) return 0; // direction unknown -> no fabricated wind effect
   const diff = ((headingDeg - w.windFromDeg + 540) % 360) - 180;
   return w.windKmh * Math.cos(toRad(diff));
 }

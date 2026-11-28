@@ -160,7 +160,7 @@ const hospitals: Hospital[] = [
     coordinates: [98.2261, 17.2299],
     kind: 'hospital',
     roadAccess: true,
-    province: 'Mae Hong Son',
+    province: 'Tak', // Tha Song Yang district is in Tak Province, not Mae Hong Son
     urgency: 0,
     provenance: OSM_PROVENANCE,
     inventory: inv({
@@ -232,6 +232,7 @@ export function thailandDemoWorld(): WorldState {
   return {
     timeMin: 0,
     mode: 'demo',
+    region: 'Mae Hong Son',
     dataSources: [OSM_PROVENANCE, SIM_PROVENANCE],
     hospitals: structuredClone(hospitals),
     hubs: structuredClone(hubs),

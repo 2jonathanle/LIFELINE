@@ -1,5 +1,6 @@
 // Operating-mode tests: demo vs real-world, Thailand-only geography, provenance.
-process.env.FETCH_TIMEOUT_MS = '2500'; // keep external fetch attempts fast in tests
+process.env.FETCH_TIMEOUT_MS = '2500';
+process.env.OSRM_DISABLED = '1'; // keep external fetch attempts fast in tests
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
@@ -85,9 +86,9 @@ test('modes: real-world mode returns provenance statuses and stays in Thailand; 
     const s2 = await get(base, '/api/state');
     const m = s2.missions.find((m: { kind: string }) => m.kind === 'emergency');
     assert.ok(m, 'emergency mission dispatched in demo mode after switching back');
-    assert.equal(m.hospitalId, 'pai_hospital');
-    const pai = s2.hospitals.find((h: { id: string }) => h.id === 'pai_hospital');
-    assert.equal(pai.roadAccess, false);
+    const target = s2.hospitals.find((h: { id: string }) => h.id === m.hospitalId);
+    assert.ok(target, 'mission targets a real facility in the region');
+    assert.equal(target.roadAccess, false);
   } finally {
     await close();
   }

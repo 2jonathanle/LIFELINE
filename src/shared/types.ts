@@ -56,6 +56,8 @@ export interface Hospital {
   /** per-hub road impact classification with evidence */
   roadStatusByHub?: Record<string, RoadImpact>;
   province?: string;
+  /** distance to nearest other hospital in the directory (km) — isolation signal */
+  isolationKm?: number;
   /**
    * Real road minutes from each hub (OSRM routing over the real road network),
    * when available. Falls back to a haversine-based estimate otherwise.
@@ -143,8 +145,8 @@ export interface WeatherWarning {
 
 export interface WeatherState {
   windKmh: number;
-  /** meteorological: direction the wind blows FROM, degrees */
-  windFromDeg: number;
+  /** meteorological: direction the wind blows FROM, degrees. null = not measured (never fabricated) */
+  windFromDeg: number | null;
   storms: StormCell[];
   warnings: WeatherWarning[];
 }
@@ -166,6 +168,46 @@ export interface NetworkStats {
 /** Operating mode — same engines, different data inputs. Always Thailand. */
 export type OperatingMode = 'demo' | 'real-world';
 
+// ---------------------------------------------------------------------------
+// Nationwide healthcare directory (real records, independent of the sim region)
+// ---------------------------------------------------------------------------
+
+export type FacilityCategory = 'hospital' | 'clinic' | 'primary-care';
+
+export interface NationalFacility {
+  id: string;
+  name: string;
+  nameTh?: string;
+  coordinates?: LngLat;
+  coordsVerified: boolean;
+  category: FacilityCategory;
+  ownership: 'public' | 'private' | 'unknown';
+  operator?: string;
+  province: string;
+  district?: string;
+  beds?: number;
+  hcode?: string;
+  status: 'registered' | 'unknown';
+  source: string;
+  retrievedAt: string;
+}
+
+export interface DirectoryStats {
+  totalRecords: number;
+  hospitals: number;
+  clinics: number;
+  primaryCare: number;
+  publicFacilities: number;
+  privateFacilities: number;
+  unknownOwnership: number;
+  verifiedCoordinates: number;
+  missingCoordinates: number;
+  duplicatesRemoved: number;
+  byProvince: Record<string, number>;
+  sources: DataSourceMetadata[];
+  benchmarkNote: string;
+}
+
 /** Provenance/freshness for every dataset layer. */
 export interface DataSourceMetadata {
   source: string;
@@ -180,6 +222,8 @@ export interface DataSourceMetadata {
 export interface WorldState {
   timeMin: number; // simulated minutes since network start
   mode: OperatingMode;
+  /** selected operational pilot region (province) — directory stays nationwide */
+  region: string;
   dataSources: DataSourceMetadata[];
   hospitals: Hospital[];
   hubs: Hub[];

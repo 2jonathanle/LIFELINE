@@ -6,9 +6,12 @@ medical shortages and autonomously coordinates emergency supply deliveries to
 isolated communities — a Palantir-style command centre for a simulated fleet of
 medical delivery drones.
 
-**Operating country: Thailand** — pilot region Mae Hong Son Province. Facility
-names/coordinates are real (OpenStreetMap-verified); hubs are hypothetical;
-inventories, drones, weather and emergencies are **simulated** and labelled as such.
+**Operating country: Thailand** — pilot region Mae Hong Son Province, switchable to
+any of Thailand's 77 provinces (`POST /api/config/region`). A **nationwide healthcare
+directory** (3,030 real OSM hospital records, coordinates validated) backs a national
+map explorer via paginated `/api/directory/*` endpoints — independent of the simulation
+region. Facility names/coordinates are real; hubs are hypothetical; inventories,
+drones, weather and emergencies are **simulated** and labelled as such.
 Real deployment would require validated flight planning and aviation approvals.
 
 ## Two operating modes (same engine, different data)
@@ -40,9 +43,9 @@ full API contract.
 
 1. Watch the network run autonomously — the predictive layer dispatches insulin
    to Mae La Noi Hospital before anyone calls (see the event feed / AI analyst panel).
-2. Press **🚨 Flood + blood emergency @ Pai Hospital** — road access is cut, a
-   severity-5 O− blood request hits, and the engine selects a drone, checks
-   payload/range/battery-with-reserve, and dispatches.
+2. Press **🚨 Flood + blood emergency** — the most isolated facility in the current
+   region loses road access, a severity-5 O− blood request hits, and the engine
+   selects a drone, checks payload/range/battery-with-reserve, and dispatches.
 3. Press **⛈ Activate storm cell** mid-flight — the drone reroutes around the
    no-fly zone live.
 4. Watch delivery, ETA, battery and time saved vs road in the panels.

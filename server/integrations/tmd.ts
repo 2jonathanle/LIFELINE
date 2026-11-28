@@ -38,17 +38,27 @@ export async function fetchTmdWeather(): Promise<{ weather: WeatherState | null;
     })) as { access_token: string };
     const obs = (await fetchJson(`${API_URL}/weather-observation?type=3hour`, {
       headers: { authorization: `Bearer ${token.access_token}` },
-    })) as { WeatherObservations?: { Stations?: { StationName?: string; Observe?: { WindSpeed?: string; Rainfall?: string; Temperature?: string; ObservedDateTime?: string } }[] } };
+    })) as { WeatherObservations?: { Stations?: { StationName?: string; Latitude?: number; Longitude?: number; Observe?: { WindSpeed?: string; WindDirection?: string; Rainfall?: string; Temperature?: string; ObservedDateTime?: string } }[] } };
     const stations = obs.WeatherObservations?.Stations ?? [];
-    // pick the Mae Hong Son station if present, else the first station
-    const st = stations.find((s) => (s.StationName ?? '').toLowerCase().includes('hong son')) ?? stations[0];
+    // pick the station NEAREST to the selected region (Mae Hong Son pilot);
+    // never silently fall back to an arbitrary first station
+    const REGION_CENTER: [number, number] = [97.9667, 19.3015]; // Mae Hong Son capital
+    const withCoords = stations.filter((s) => s.Latitude !== undefined && s.Longitude !== undefined) as (typeof stations[number] & { Latitude: number; Longitude: number })[];
+    const st = withCoords.length
+      ? withCoords.sort((a, b) => {
+          const da = (a.Latitude - REGION_CENTER[1]) ** 2 + (a.Longitude - REGION_CENTER[0]) ** 2;
+          const db = (b.Latitude - REGION_CENTER[1]) ** 2 + (b.Longitude - REGION_CENTER[0]) ** 2;
+          return da - db;
+        })[0]
+      : stations.find((s) => (s.StationName ?? '').toLowerCase().includes('hong son'));
     const o = st?.Observe;
-    if (!o) throw new Error('no observations');
+    if (!o) throw new Error('no observations for the region station');
     const windKmh = Number(o.WindSpeed ?? 0) * 1.852; // knots -> km/h approx
+    const windDir = o.WindDirection !== undefined && o.WindDirection !== null && o.WindDirection !== '' ? Number(o.WindDirection) : null;
     return {
       weather: {
         windKmh,
-        windFromDeg: 250, // TMD gives direction per station; default NW monsoon season
+        windFromDeg: Number.isFinite(windDir) ? windDir : null, // null = unknown, never fabricated
         storms: [],
         warnings: [],
       },

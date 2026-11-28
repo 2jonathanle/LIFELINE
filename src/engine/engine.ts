@@ -66,6 +66,7 @@ export class LogisticsEngine {
   private nav = new Map<string, Nav>();
   private pending: DispatchRequest[] = [];
   private heldNotified = new Set<DispatchRequest>();
+  private diversionAttempted = new Set<DispatchRequest>();
   private missionCounter = 1;
   private lastPredictiveMin = -10;
   private predictedRecently = new Map<string, number>();
@@ -473,19 +474,15 @@ export class LogisticsEngine {
       .sort((a, b) => a.priority - b.priority);
     const victim = candidates[0];
     if (!victim) return;
+    if (this.diversionAttempted.has(emergency)) return; // don't abort every mission for one unservable emergency
     const drone = this.drone(victim.droneId);
     if (!drone) return;
     victim.status = 'aborted';
-    const nav = this.nav.get(drone.id);
-    const home = this.hub(drone.homeHubId)?.coordinates;
-    if (nav && home) {
-      nav.delivering = false;
-      nav.dest = home;
-      nav.path = planRoute(drone.coordinates, home, this.state.weather.storms);
-      nav.distKm = 0;
-      nav.returnSupplies = victim.supplies;
-    }
-    drone.status = 'returning';
+    // free the drone and send it straight to the emergency instead of home
+    drone.currentMissionId = null;
+    drone.status = 'idle';
+    this.nav.delete(drone.id);
+    this.diversionAttempted.add(emergency);
     const x = analyst.explainDiversion(
       this.state.timeMin,
       victim,
@@ -500,6 +497,8 @@ export class LogisticsEngine {
       reason: x.headline,
       explanation: x,
     });
+    // the freed drone is now eligible: dispatch the emergency immediately
+    this.tryDispatch(emergency);
   }
 
   // ------------------------------------------------- predictive layer

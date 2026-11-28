@@ -1,3 +1,5 @@
+process.env.FETCH_TIMEOUT_MS = '2500';
+process.env.OSRM_DISABLED = '1';
 // API tests: boot the real Express backend on an ephemeral port and drive it
 // over HTTP. The server-side tick loop is NOT started here — tests advance the
 // simulation explicitly via POST /api/simulation/tick (deterministic).
@@ -82,16 +84,15 @@ test('api: flood-blood scenario dispatches a real mission; tick moves drone prog
     await postJson(base, '/api/simulation/reset');
 
     const before = await getJson(base, '/api/state');
-    const paiBefore = before.hospitals.find((h: { id: string }) => h.id === 'pai_hospital');
-    const bloodBefore = paiBefore.inventory.blood_o_neg.units;
 
     await postJson(base, '/api/scenarios/flood-blood');
     let state = await getJson(base, '/api/state');
     const emergency = state.missions.find((m: { kind: string }) => m.kind === 'emergency');
     assert.ok(emergency, 'emergency mission created by scenario');
     assert.equal(emergency.status, 'active');
-    const pai = state.hospitals.find((h: { id: string }) => h.id === 'pai_hospital');
-    assert.equal(pai.roadAccess, false, 'flood cut the road');
+    const target = state.hospitals.find((h: { id: string }) => h.id === emergency.hospitalId);
+    assert.equal(target.roadAccess, false, 'flood cut the road to the scenario target');
+    const bloodBefore = target.inventory.blood_o_neg.units;
     const drone = state.drones.find((d: { id: string }) => d.id === emergency.droneId);
     assert.equal(drone.status, 'outbound');
     // hub stock reserved at dispatch
@@ -122,8 +123,8 @@ test('api: flood-blood scenario dispatches a real mission; tick moves drone prog
         state.missions.find((m: { id: string }) => m.id === emergency.id)?.status === 'delivered';
     }
     assert.ok(delivered, 'mission delivered');
-    const paiAfter = state.hospitals.find((h: { id: string }) => h.id === 'pai_hospital');
-    assert.ok(paiAfter.inventory.blood_o_neg.units > bloodBefore, 'facility inventory increased');
+    const targetAfter = state.hospitals.find((h: { id: string }) => h.id === emergency.hospitalId);
+    assert.ok(targetAfter.inventory.blood_o_neg.units > bloodBefore, 'facility inventory increased');
     assert.ok(state.stats.missionsDispatched >= 1);
     const evs = (await getJson(base, '/api/events')).events;
     assert.ok(evs.some((e: { type: string }) => e.type === 'delivered'));

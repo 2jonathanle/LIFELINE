@@ -1,0 +1,173 @@
+// Region service: builds the OPERATIONAL simulation world for a selected Thai
+// province from the nationwide directory. The directory itself never depends
+// on the selected region. Road routes are computed ONLY for region facilities
+// and region hubs (never nationwide) and are cached + rate-limited (OSRM demo
+// server allows ~1 req/s).
+import type { DataSourceMetadata, Hospital, Hub, ItemId, LngLat, StockLevel, WorldState } from '../../src/shared/types.ts';
+import { haversineKm } from '../../src/engine/geo.ts';
+import { PROVINCES } from '../data/provinces.ts';
+import { facilitiesInProvince, getDirectory, isolationKmOf } from './nationalFacilityService.ts';
+import { buildRoadTable } from './roadRouting.ts';
+import { analyzeFacility } from './roadImpact.ts';
+import type { FloodArea } from './floodAreas.ts';
+import { thailandDemoWorld } from '../../src/shared/region.ts';
+
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+function simulatedInventory(id: string, isHospital: boolean): Record<ItemId, StockLevel> {
+  const r = (min: number, max: number) => min + hash(id + min.toString()) * (max - min);
+  const items: ItemId[] = ['blood_o_neg', 'blood_o_pos', 'antivenom', 'insulin', 'oxytocin', 'iv_fluids', 'tourniquet', 'morphine'];
+  const out = {} as Record<ItemId, StockLevel>;
+  for (const item of items) {
+    const units = isHospital ? r(4, 20) : r(1, 6);
+    const cph = isHospital ? r(0.1, 0.8) : r(0.03, 0.12);
+    const insulinLow = hash(id + 'insulin') < 0.25;
+    out[item] = {
+      units: item === 'insulin' && insulinLow ? 2 : units,
+      consumptionPerHour: item === 'insulin' && insulinLow ? 0.4 : cph,
+      reorderPoint: Math.max(2, Math.round(cph * 8)),
+    };
+  }
+  return out;
+}
+
+const MAJOR_HUBS: [string, LngLat][] = [
+  ['Chiang Mai', [98.9859, 18.7883]],
+  ['Bangkok', [100.5018, 13.7563]],
+];
+
+/**
+ * Build the simulation world for a province. Facilities come from the real
+ * nationwide directory; hubs are hypothetical (province capital + nearest
+ * major city); inventories/drones/weather-scenario are simulated and labelled.
+ */
+export async function buildRegionWorld(
+  province: string,
+  mode: 'demo' | 'real-world',
+  opts: {
+    floodAreas?: FloodArea[];
+    closures?: FloodArea[];
+    warnings?: WorldState['weather']['warnings'];
+    wind?: { windKmh: number; windFromDeg: number | null };
+    dataSources?: DataSourceMetadata[];
+  } = {},
+): Promise<WorldState> {
+  const prov = PROVINCES.find((p) => p.name === province);
+  if (!prov) throw new Error(`unknown province: ${province}`);
+  const base = thailandDemoWorld();
+
+  const dirFacilities = facilitiesInProvince(province, 12);
+  const hospitals: Hospital[] = dirFacilities.map((f) => ({
+    id: `sim_${f.id.replace(/[^a-z0-9]/gi, '_')}`,
+    name: f.name,
+    coordinates: f.coordinates!,
+    kind: f.category === 'hospital' ? 'hospital' : 'clinic',
+    roadAccess: true,
+    province: f.province,
+    isolationKm: isolationKmOf(f),
+    urgency: 0,
+    provenance: {
+      source: f.source,
+      retrievedAt: f.retrievedAt,
+      status: 'cached',
+      isSimulated: false,
+      note: `Real facility record (${f.ownership}${f.hcode ? `, HCODE ${f.hcode}` : ''}). Inventory/consumption SIMULATED.`,
+    },
+    inventory: simulatedInventory(f.id, f.category === 'hospital'),
+  }));
+
+  // hypothetical hubs: province capital + nearest major city
+  const nearestMajor = MAJOR_HUBS.map(([n, c]) => ({ n, c, d: haversineKm(prov.capital, c) })).sort((a, b) => a.d - b.d)[0];
+  const hubs: Hub[] = [
+    {
+      id: `hub_${province.toLowerCase().replace(/\s/g, '_')}`,
+      name: `${province} Hub (hypothetical)`,
+      coordinates: prov.capital,
+      hypothetical: true,
+      provenance: { source: 'Hypothetical distribution hub at the provincial capital (simulated)', status: 'simulated', isSimulated: true },
+      inventory: simulatedInventory('hub_stock_a', true),
+    },
+    {
+      id: `hub_${nearestMajor.n.toLowerCase().replace(/\s/g, '_')}`,
+      name: `${nearestMajor.n} Hub (hypothetical)`,
+      coordinates: nearestMajor.c,
+      hypothetical: true,
+      provenance: { source: 'Hypothetical distribution hub at a major city (simulated)', status: 'simulated', isSimulated: true },
+      inventory: simulatedInventory('hub_stock_b', true),
+    },
+  ];
+  // make hub stock generous
+  for (const hub of hubs) {
+    for (const k of Object.keys(hub.inventory) as ItemId[]) {
+      hub.inventory[k].units = Math.max(hub.inventory[k].units, 25);
+      hub.inventory[k].consumptionPerHour = 0;
+    }
+  }
+
+  const drones = [
+    { id: 'drone_1', name: 'Lifeline-1', homeHubId: hubs[0].id, coordinates: hubs[0].coordinates, battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle' as const, currentMissionId: null },
+    { id: 'drone_2', name: 'Lifeline-2', homeHubId: hubs[0].id, coordinates: hubs[0].coordinates, battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle' as const, currentMissionId: null },
+    { id: 'drone_3', name: 'Lifeline-3', homeHubId: hubs[1].id, coordinates: hubs[1].coordinates, battery: 92, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle' as const, currentMissionId: null },
+    { id: 'drone_4', name: 'Lifeline-4', homeHubId: hubs[1].id, coordinates: hubs[1].coordinates, battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle' as const, currentMissionId: null },
+  ];
+
+  // storm cell placed on the direct line to the most isolated facility
+  const farthest = hospitals.length
+    ? [...hospitals].sort((a, b) => (b.isolationKm ?? 0) - (a.isolationKm ?? 0))[0]
+    : null;
+  const storm = farthest
+    ? {
+        id: 'storm_region',
+        label: `${province} storm cell`,
+        center: [
+          (hubs[0].coordinates[0] + farthest.coordinates[0]) / 2,
+          (hubs[0].coordinates[1] + farthest.coordinates[1]) / 2,
+        ] as LngLat,
+        radiusKm: 14,
+        windKmh: 55,
+        active: false,
+      }
+    : base.weather.storms[0];
+
+  const world: WorldState = {
+    ...base,
+    mode,
+    region: province,
+    hospitals,
+    hubs,
+    drones,
+    weather: {
+      windKmh: opts.wind?.windKmh ?? base.weather.windKmh,
+      windFromDeg: opts.wind?.windFromDeg ?? null,
+      storms: [storm],
+      warnings: opts.warnings ?? [],
+    },
+    dataSources: opts.dataSources ?? base.dataSources,
+    missions: [],
+    explanations: [],
+    stats: { missionsDispatched: 0, deliveriesCompleted: 0, predictiveDispatches: 0, totalTimeSavedMin: 0 },
+    timeMin: 0,
+  };
+
+  // real flood/road analysis for the REGION only
+  if (opts.floodAreas && opts.floodAreas.length >= 0) {
+    for (const h of world.hospitals) {
+      await analyzeFacility(h, hubs, opts.floodAreas ?? [], opts.closures ?? [], {
+        source: 'GISTDA flood data',
+        fetchTimeoutMs: Number(process.env.FETCH_TIMEOUT_MS ?? 8000),
+      });
+    }
+  }
+  // real road minutes for region hubs -> region facilities only (rate-limited, cached)
+  await buildRoadTable(hubs, world.hospitals);
+  return world;
+}
+
+/** Scenario target: the most isolated facility in the current region. */

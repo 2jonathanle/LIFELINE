@@ -39,14 +39,26 @@ simulated | unavailable`, `isSimulated`, `retrievedAt`, `observedAt`).
 | GET | `/api/missions` | `{ missions: Mission[] }` |
 | GET | `/api/events` | `{ events: EngineEvent[] }` |
 | GET | `/api/predictions` | `{ predictions: Prediction[] }` |
-| POST | `/api/scenarios/flood-blood` | Scenario A: flood cuts Pai Hospital road + severity-5 O− blood emergency, auto-dispatched |
-| POST | `/api/scenarios/storm-cell` | Scenario B: activate the Pai corridor storm cell (active missions reroute) |
+| POST | `/api/scenarios/flood-blood` | Scenario A: flood cuts the **most isolated facility in the current region** + severity-5 O− blood emergency, auto-dispatched |
+| POST | `/api/scenarios/storm-cell` | Scenario B: activate the current region's storm cell (active missions reroute) |
 | POST | `/api/scenarios/flood` | `{ hospitalId, cause }` |
 | POST | `/api/scenarios/emergency` | `{ hospitalId, item, units, severity, note? }` |
 | POST | `/api/predictions/run` | Run the predictive shortage sweep now → `{ predictions }` |
 | POST | `/api/simulation/tick` | `{ minutes }` advance the sim manually → returns fresh state |
 | POST | `/api/simulation/speed` | `{ speed }` sim-minutes per real second (0 = paused) |
 | POST | `/api/simulation/reset` | Fresh world, reproducible demo |
+| GET | `/api/config/mode` | `{ mode, region }` current operating mode |
+| POST | `/api/config/mode` | `{ "mode": "demo" | "real-world" }` — same engines, different data inputs; returns new state + `dataSources` |
+| GET | `/api/config/region` | current simulation region (one of Thailand's 77 provinces) |
+| POST | `/api/config/region` | `{ "region": "Tak" }` — rebuilds the simulation world for that province; the nationwide directory is unaffected |
+| GET | `/api/regions` | `{ regions: string[77], defaultRegion }` |
+| GET | `/api/real-world/data-sources` | per-feed provenance for the current mode |
+| POST | `/api/data/refresh` | re-pull external feeds (one bulk Overpass query, never per-facility) |
+| GET | `/api/directory/stats` | nationwide directory stats: totals, hospitals/clinics, public/private, verified coords, by-province counts, sources, benchmark note |
+| GET | `/api/directory/provinces` | `{ byProvince: Record<string, number> }` |
+| GET | `/api/directory/facilities` | paginated/filterable national directory: `?province=&q=&category=&ownership=&hasCoords=&bbox=minLng,minLat,maxLng,maxLat&page=&pageSize=` (pageSize up to 500) — for map clustering / viewport loading |
+| GET | `/api/dashboard/stats` | national directory stats **plus** current region, mode, live simulation stats, data sources |
+| GET | `/api/risk?province=` | facility-level vulnerability assessments (flood exposure vs road impact vs isolation), transparent score + explanation |
 
 Errors: `400` with `{ error }` on bad input, `404` on unknown routes, `500` on server faults.
 
@@ -82,6 +94,21 @@ Errors: `400` with `{ error }` on bad input, `404` on unknown routes, `500` on s
 - Drone animation: poll at 200 ms while the server clock runs — coordinates
   advance progressively (the drone never jumps).
 
+## Nationwide directory vs. simulation region
+
+The **national healthcare directory** (bundled OSM snapshot, 3,030 hospital records across
+Thailand, all coordinates validated inside the Thailand bbox, deduplicated) is independent
+of the **simulation region**. Default region is Mae Hong Son; switch with
+`POST /api/config/region {"region":"Tak"}` — the scenario buttons then operate on real
+facilities in that province. The directory endpoints never trigger external requests per
+facility: it is an in-memory snapshot (live bulk refresh only via `POST /api/data/refresh`
+in real-world mode). Road routing (OSRM public demo server) is rate-limited to **1 request
+per second**, only computed for hubs/facilities of the selected region, and cached;
+`OSRM_DISABLED=1` forces haversine estimates. Government portals (data.go.th, HCODE,
+opendata.moph.go.th) require API keys; without them they are reported `unavailable`,
+never silently replaced with demo data. MOPH's 2024 figure of 1,404 hospitals with
+overnight beds is exposed as a **benchmark note**, not a live count.
+
 ## Demo flow over the API
 
 ```bash
@@ -113,6 +140,7 @@ npm run server
 | `MOPH_API_KEY` | MOPH open data / HCODE (opendata.moph.go.th) | facility registry `unavailable` (OSM used instead) |
 | `PORT` | backend port (default 4000) | — |
 | `FETCH_TIMEOUT_MS` | external fetch timeout | 15000 |
+| `OSRM_DISABLED` | `1` = never call the public OSRM router (haversine estimates, labelled) | OSRM live, 1 req/s, region-only, cached |
 
 Facility geography is real (OpenStreetMap, © ODbL). Road times are real OSRM driving
 durations when the router is reachable (`roadEstimateSource: "osrm-live"` on each

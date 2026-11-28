@@ -5,10 +5,23 @@ import type { DataSourceMetadata, Hospital, Hub, LngLat } from '../../src/shared
 
 const OSRM = 'https://router.project-osrm.org/route/v1/driving';
 const cache = new Map<string, number>();
+// Public OSRM demo server policy: max ~1 request/second. Simple rate limiter.
+let lastRequestAt = 0;
+let queue: Promise<void> = Promise.resolve();
+async function throttle(): Promise<void> {
+  const run = queue.then(async () => {
+    const wait = Math.max(0, 1000 - (Date.now() - lastRequestAt));
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastRequestAt = Date.now();
+  });
+  queue = run;
+  return run;
+}
 
 async function osrmMinutes(from: LngLat, to: LngLat, timeoutMs: number): Promise<number | null> {
   const key = `${from[0].toFixed(4)},${from[1].toFixed(4)}>${to[0].toFixed(4)},${to[1].toFixed(4)}`;
   if (cache.has(key)) return cache.get(key)!;
+  await throttle();
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -37,6 +50,17 @@ export async function buildRoadTable(hubs: Hub[], hospitals: Hospital[]): Promis
   const timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 8000);
   let live = 0;
   let failed = 0;
+  if (process.env.OSRM_DISABLED === '1') {
+    // tests / offline: label the estimate honestly, no requests
+    for (const h of hospitals) h.roadEstimateSource = 'haversine-estimate';
+    return {
+      source: 'OpenStreetMap road network via public OSRM router (router.project-osrm.org)',
+      sourceUrl: OSRM,
+      status: 'unavailable',
+      isSimulated: false,
+      note: 'OSRM disabled (OSRM_DISABLED=1) — road times are haversine×1.7 estimates, labelled as such.',
+    };
+  }
   await Promise.all(
     hospitals.map(async (h) => {
       h.roadMinutesByHub = {};

@@ -23,10 +23,13 @@ export interface DispatchRequest {
   note: string;
 }
 
-/** Triage score 0..100 from severity, item criticality and facility urgency. */
+/** Triage score 0..100 from severity, item criticality, facility urgency and geographic isolation. */
 export function triagePriority(req: DispatchRequest, hospital: Hospital): number {
   const crit = maxCriticality(req.supplies);
-  const p = req.severity * 14 + crit * 9 + hospital.urgency * 22;
+  const isolation = hospital.isolationKm !== undefined && Number.isFinite(hospital.isolationKm)
+    ? Math.min(15, hospital.isolationKm / 10)
+    : 0;
+  const p = req.severity * 14 + crit * 9 + hospital.urgency * 22 + isolation;
   return Math.max(0, Math.min(100, Math.round(p)));
 }
 

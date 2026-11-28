@@ -1,6 +1,7 @@
 // Real-world wiring tests: flood polygons cut road access, TMD-style warnings
 // hold missions, OSRM road table drives "time saved vs road".
 process.env.FETCH_TIMEOUT_MS = '2500';
+process.env.OSRM_DISABLED = '1';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LogisticsEngine } from '../src/engine/index.ts';
