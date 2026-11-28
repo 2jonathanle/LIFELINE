@@ -40,12 +40,27 @@ interface Nav {
   returnSupplies: SupplyMap | null;
 }
 
+export interface Prediction {
+  hospitalId: string;
+  hospitalName: string;
+  item: ItemId;
+  label: string;
+  currentStock: number;
+  consumptionPerHour: number;
+  hoursUntilStockout: number;
+  horizonH: number;
+  riskLevel: 'critical' | 'high' | 'medium';
+  recommendedQty: number;
+  explanation: string;
+}
+
 const CHARGE_PCT_PER_MIN = 6;
 const LOW_BATTERY_PCT = 5;
 
 export class LogisticsEngine {
   readonly state: WorldState;
   private listeners = new Set<(e: EngineEvent) => void>();
+  private eventLog: EngineEvent[] = [];
   private nav = new Map<string, Nav>();
   private pending: DispatchRequest[] = [];
   private missionCounter = 1;
@@ -137,7 +152,39 @@ export class LogisticsEngine {
 
   // ------------------------------------------------------------- internals
   private emit(e: EngineEvent): void {
+    this.eventLog.push(e);
+    if (this.eventLog.length > 200) this.eventLog.shift();
     for (const fn of this.listeners) fn(e);
+  }
+
+  /** Recent events, oldest first — exposed via GET /api/events. */
+  getEventLog(): EngineEvent[] {
+    return [...this.eventLog];
+  }
+
+  /** Current predictive shortage analysis for every facility. */
+  getPredictions(): Prediction[] {
+    const out: Prediction[] = [];
+    for (const h of this.state.hospitals) {
+      for (const r of shortageRisks(h)) {
+        const s = h.inventory[r.item];
+        const recommendedQty = Math.max(1, Math.min(12, Math.ceil(s.consumptionPerHour * PREDICT_HORIZON_H * 1.5 - s.units)));
+        out.push({
+          hospitalId: h.id,
+          hospitalName: h.name,
+          item: r.item,
+          label: r.label,
+          currentStock: r.units,
+          consumptionPerHour: s.consumptionPerHour,
+          hoursUntilStockout: r.hoursLeft,
+          horizonH: PREDICT_HORIZON_H,
+          riskLevel: r.hoursLeft < 2 ? 'critical' : r.hoursLeft < 5 ? 'high' : 'medium',
+          recommendedQty,
+          explanation: `${r.label} at ${h.name}: ${r.units.toFixed(1)} units left at ${s.consumptionPerHour}/h burn -> stockout in ${r.hoursLeft.toFixed(1)}h (inside ${PREDICT_HORIZON_H}h horizon). Recommend dispatching ${recommendedQty} units.`,
+        });
+      }
+    }
+    return out.sort((a, b) => a.hoursUntilStockout - b.hoursUntilStockout);
   }
 
   private addExplanation(x: DecisionExplanation): void {
@@ -428,6 +475,11 @@ export class LogisticsEngine {
   }
 
   // ------------------------------------------------- predictive layer
+  /** Run the predictive shortage sweep immediately (POST /api/predictions/run). */
+  runPredictions(): void {
+    this.predictiveSweep();
+  }
+
   private predictiveSweep(): void {
     for (const h of this.state.hospitals) {
       const risks = shortageRisks(h);

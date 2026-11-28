@@ -1,0 +1,170 @@
+// API tests: boot the real Express backend on an ephemeral port and drive it
+// over HTTP. The server-side tick loop is NOT started here — tests advance the
+// simulation explicitly via POST /api/simulation/tick (deterministic).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { createApp } from '../server/index.ts';
+
+interface Ctx {
+  base: string;
+  close: () => Promise<void>;
+}
+
+async function boot(): Promise<Ctx> {
+  const { app } = createApp();
+  const server = app.listen(0);
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { base, close: () => new Promise((r) => server.close(() => r())) };
+}
+
+async function getJson(base: string, path: string) {
+  const r = await fetch(base + path);
+  assert.ok(r.ok, `${path} -> ${r.status}`);
+  return r.json();
+}
+async function postJson(base: string, path: string, body?: unknown) {
+  const r = await fetch(base + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  assert.ok(r.ok, `${path} -> ${r.status}`);
+  return r.json();
+}
+
+test('api: health, state shape, and collection endpoints', async () => {
+  const { base, close } = await boot();
+  try {
+    const health = await getJson(base, '/api/health');
+    assert.equal(health.ok, true);
+    assert.equal(health.service, 'lifeline-backend');
+
+    const state = await getJson(base, '/api/state');
+    assert.equal(state.hospitals.length, 5);
+    assert.equal(state.hubs.length, 2);
+    assert.equal(state.drones.length, 4);
+    assert.ok(Array.isArray(state.events));
+    assert.ok(Array.isArray(state.predictions));
+    assert.ok(Array.isArray(state.explanations));
+    assert.equal(typeof state.stats.deliveriesCompleted, 'number');
+
+    assert.equal((await getJson(base, '/api/facilities')).facilities.length, 5);
+    assert.equal((await getJson(base, '/api/drones')).drones.length, 4);
+    assert.ok(Array.isArray((await getJson(base, '/api/missions')).missions));
+    assert.ok(Array.isArray((await getJson(base, '/api/events')).events));
+
+    // predictions come from inventory math: Hushe insulin 2 units / 0.4 per h = 5h
+    const preds = (await getJson(base, '/api/predictions')).predictions;
+    const insulin = preds.find((p: { item: string }) => p.item === 'insulin');
+    assert.ok(insulin, 'expected an insulin prediction');
+    assert.ok(Math.abs(insulin.hoursUntilStockout - 5) < 1e-9);
+    assert.ok(insulin.recommendedQty >= 1);
+    assert.ok(insulin.explanation.includes('stockout'));
+
+    // 404 + 400 handling
+    const nf = await fetch(base + '/api/nope');
+    assert.equal(nf.status, 404);
+    const bad = await fetch(base + '/api/scenarios/emergency', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    });
+    assert.equal(bad.status, 400);
+  } finally {
+    await close();
+  }
+});
+
+test('api: flood-blood scenario dispatches a real mission; tick moves drone progressively; delivery updates inventory', async () => {
+  const { base, close } = await boot();
+  try {
+    await postJson(base, '/api/simulation/speed', { speed: 0 }); // manual ticks only
+    await postJson(base, '/api/simulation/reset');
+
+    const before = await getJson(base, '/api/state');
+    const khapluBefore = before.hospitals.find((h: { id: string }) => h.id === 'khaplu_clinic');
+    const bloodBefore = khapluBefore.inventory.blood_o_neg.units;
+
+    await postJson(base, '/api/scenarios/flood-blood');
+    let state = await getJson(base, '/api/state');
+    const emergency = state.missions.find((m: { kind: string }) => m.kind === 'emergency');
+    assert.ok(emergency, 'emergency mission created by scenario');
+    assert.equal(emergency.status, 'active');
+    const khaplu = state.hospitals.find((h: { id: string }) => h.id === 'khaplu_clinic');
+    assert.equal(khaplu.roadAccess, false, 'flood cut the road');
+    const drone = state.drones.find((d: { id: string }) => d.id === emergency.droneId);
+    assert.equal(drone.status, 'outbound');
+    // hub stock reserved at dispatch
+    const hub = state.hubs.find((h: { id: string }) => h.id === emergency.originHubId);
+    assert.ok(hub.inventory.blood_o_neg.units <= 34);
+
+    // progressive movement: coordinates change tick by tick, battery drains
+    const pos0 = drone.coordinates;
+    const bat0 = drone.battery;
+    await postJson(base, '/api/simulation/tick', { minutes: 5 });
+    state = await getJson(base, '/api/state');
+    const drone2 = state.drones.find((d: { id: string }) => d.id === emergency.droneId);
+    assert.notDeepEqual(drone2.coordinates, pos0, 'drone moved');
+    assert.ok(drone2.battery < bat0, 'battery drained');
+
+    // storm mid-flight -> reroute event
+    await postJson(base, '/api/scenarios/storm-cell');
+    for (let i = 0; i < 3; i++) await postJson(base, '/api/simulation/tick', { minutes: 2 });
+    const events = (await getJson(base, '/api/events')).events;
+    assert.ok(events.some((e: { type: string }) => e.type === 'reroute'), 'storm caused a reroute');
+
+    // fly until delivered
+    let delivered = false;
+    for (let i = 0; i < 400 && !delivered; i++) {
+      await postJson(base, '/api/simulation/tick', { minutes: 1 });
+      state = await getJson(base, '/api/state');
+      delivered = state.stats.deliveriesCompleted >= 1 &&
+        state.missions.find((m: { id: string }) => m.id === emergency.id)?.status === 'delivered';
+    }
+    assert.ok(delivered, 'mission delivered');
+    const khapluAfter = state.hospitals.find((h: { id: string }) => h.id === 'khaplu_clinic');
+    assert.ok(khapluAfter.inventory.blood_o_neg.units > bloodBefore, 'facility inventory increased');
+    assert.ok(state.stats.missionsDispatched >= 1);
+    const evs = (await getJson(base, '/api/events')).events;
+    assert.ok(evs.some((e: { type: string }) => e.type === 'delivered'));
+    assert.ok(evs.some((e: { type: string }) => e.type === 'emergency_declared'));
+    // decision transparency: explanations recorded
+    assert.ok(state.explanations.length >= 2);
+    assert.ok(state.explanations.some((x: { headline: string }) => x.headline.includes('Dispatch')));
+  } finally {
+    await close();
+  }
+});
+
+test('api: predictions/run and simulation/reset', async () => {
+  const { base, close } = await boot();
+  try {
+    await postJson(base, '/api/simulation/reset');
+    const r = await postJson(base, '/api/predictions/run');
+    assert.ok(Array.isArray(r.predictions));
+    assert.ok(r.predictions.some((p: { item: string }) => p.item === 'insulin'));
+
+    await postJson(base, '/api/simulation/tick', { minutes: 30 });
+    let state = await getJson(base, '/api/state');
+    assert.ok(state.timeMin >= 30);
+    await postJson(base, '/api/simulation/reset');
+    state = await getJson(base, '/api/state');
+    assert.equal(state.timeMin, 0);
+    assert.equal(state.missions.length, 0);
+    assert.equal(state.stats.deliveriesCompleted, 0);
+  } finally {
+    await close();
+  }
+});
+
+test('api: invalid tick payload rejected', async () => {
+  const { base, close } = await boot();
+  try {
+    const r = await fetch(base + '/api/simulation/tick', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ minutes: -5 }),
+    });
+    assert.equal(r.status, 400);
+  } finally {
+    await close();
+  }
+});

@@ -1,5 +1,6 @@
 // Right-hand command panel: triggers, stats, facilities, missions, drones, events, AI analyst.
-import type { EngineEvent, LogisticsEngine, WorldState } from '../../engine/index.ts';
+import type { EngineEvent, WorldState } from '../../engine/index.ts';
+import type { BackendClient } from '../api.ts';
 import { CATALOG, hoursUntilStockout, shortageRisks } from '../../engine/inventory.ts';
 import type { ItemId } from '../../shared/types.ts';
 
@@ -43,7 +44,7 @@ function EventLine({ e }: { e: EngineEvent }) {
 interface Props {
   state: WorldState;
   events: EngineEvent[];
-  engine: LogisticsEngine;
+  engine: BackendClient;
   speed: number;
   setSpeed: (n: number) => void;
   onReset: () => void;

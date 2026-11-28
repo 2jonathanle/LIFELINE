@@ -12,12 +12,19 @@ medical delivery drones.
 
 ## Run it
 
+Backend and frontend run **independently** — the backend owns the authoritative
+simulation state, the frontend polls it over REST:
+
 ```bash
 npm install
-npm run dev     # command-centre UI (map + live panels) — http://localhost:5173
+npm run server  # backend API on http://localhost:4000  (authoritative sim state)
+npm run dev     # command-centre UI on http://localhost:5173 (proxies /api -> :4000)
 npm run sim     # headless demo of the full emergency scenario (no UI needed)
-npm test        # engine test suite (node --test)
+npm test        # engine + API test suite (node --test)
 ```
+
+Open http://localhost:5173 with the backend running. See `docs/API.md` for the
+full API contract.
 
 ## Demo script (UI)
 
@@ -33,13 +40,15 @@ npm test        # engine test suite (node --test)
 ## Architecture
 
 ```
+server/        Express backend: authoritative simulation state + REST API (npm run server)
 src/shared/    data contract (Hospital / Hub / Drone / Mission / WorldState) + seed region
-src/engine/    Person 2's logistics intelligence: geo, weather, inventory prediction,
-               dispatch optimisation, simulator, AI decision explanations (dependency-free TS)
-src/app/       command-centre UI: MapLibre map + live panels (React + Tailwind)
+src/engine/    logistics intelligence used BY the backend: geo, weather, inventory
+               prediction, dispatch optimisation, simulator, decision explanations
+src/app/       command-centre UI: MapLibre map + live panels, polls GET /api/state
 src/demo/      headless scenario runner (npm run sim)
-test/          engine tests (npm test)
-docs/ENGINE_API.md   integration contract between visualisation and intelligence
+test/          engine + API tests (npm test)
+docs/API.md    backend REST contract for the frontend
+docs/ENGINE_API.md   engine integration notes
 ```
 
 The engine is deterministic TypeScript with zero runtime dependencies, so it

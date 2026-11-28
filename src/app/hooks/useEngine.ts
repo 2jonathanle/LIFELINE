@@ -1,23 +1,40 @@
 import { useEffect, useState } from 'react';
 import type { EngineEvent, WorldState } from '../../engine/index.ts';
-import type { LogisticsEngine } from '../../engine/index.ts';
 
-/** Drives the simulation: ticks the engine and exposes snapshots + events. */
-export function useEngine(engine: LogisticsEngine, speed: number) {
-  const [state, setState] = useState<WorldState>(() => ({ ...engine.getState() }));
+interface StateResponse extends WorldState {
+  events: EngineEvent[];
+  predictions: unknown[];
+}
+
+/** Polls the backend /api/state endpoint — the backend owns the simulation. */
+export function useBackendState(pollMs = 200) {
+  const [state, setState] = useState<WorldState | null>(null);
   const [events, setEvents] = useState<EngineEvent[]>([]);
-
-  useEffect(() => engine.subscribe((e) => setEvents((prev) => [...prev.slice(-29), e])), [engine]);
+  const [backendUp, setBackendUp] = useState(true);
 
   useEffect(() => {
-    setState({ ...engine.getState() });
-    setEvents([]);
-    const id = setInterval(() => {
-      engine.tick(0.1 * speed); // 100 ms real time; speed = sim-minutes per real second
-      setState({ ...engine.getState() });
-    }, 100);
-    return () => clearInterval(id);
-  }, [engine, speed]);
+    let alive = true;
+    const load = async () => {
+      try {
+        const r = await fetch('/api/state');
+        if (!r.ok) throw new Error(String(r.status));
+        const data = (await r.json()) as StateResponse;
+        if (!alive) return;
+        setBackendUp(true);
+        setEvents(data.events ?? []);
+        const { events: _e, predictions: _p, ...rest } = data;
+        setState(rest as WorldState);
+      } catch {
+        if (alive) setBackendUp(false);
+      }
+    };
+    load();
+    const id = setInterval(load, pollMs);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [pollMs]);
 
-  return { state, events };
+  return { state, events, backendUp };
 }
