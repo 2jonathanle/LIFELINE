@@ -1,8 +1,14 @@
 // Floating operational panels over the map (reference video): fleet overview,
 // fleet list, selected drone telemetry, platform health, event log.
+import { useEffect, useState } from 'react';
 import type { EngineEvent, WorldState } from '../../engine/index.ts';
 import { CATALOG } from '../../engine/inventory.ts';
 import type { ItemId } from '../../shared/types.ts';
+
+interface DirResult {
+  total: number;
+  items: { id: string; name: string; category: string; province: string; layer: string; coordinates?: [number, number] }[];
+}
 
 const fmtMin = (m: number): string => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, '0')}`;
 
@@ -17,18 +23,88 @@ function statusColor(s: string): string {
   }
 }
 
+function DirectoryPanel({ onFocusProvince }: { onFocusProvince: (p: { name: string; capital: [number, number] } | null) => void }) {
+  const [q, setQ] = useState('');
+  const [category, setCategory] = useState('');
+  const [province, setProvince] = useState('');
+  const [provinces, setProvinces] = useState<{ name: string; capital: [number, number] }[]>([]);
+  const [result, setResult] = useState<DirResult | null>(null);
+  useEffect(() => {
+    fetch('/api/regions').then((r) => r.json()).then((d) => setProvinces(d.regions)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const params = new URLSearchParams({ page: '0', pageSize: '30', layer: 'all', includeSuspectedDuplicates: 'true' });
+      if (q) params.set('q', q);
+      if (category) params.set('category', category);
+      if (province) params.set('province', province);
+      fetch('/api/directory/facilities?' + params.toString())
+        .then((r) => r.json())
+        .then(setResult)
+        .catch(() => setResult(null));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, category, province]);
+  return (
+    <div className="panel pointer-events-auto p-3">
+      <div className="panel-title mb-2">Healthcare directory — Thailand (OSM)</div>
+      <input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder="Search name / HCODE…"
+        className="w-full rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-600"
+      />
+      <div className="mt-1 flex gap-1">
+        <select value={category} onChange={(e) => setCategory(e.target.value)} className="flex-1 rounded bg-slate-800 px-1 py-1 text-[10px] text-slate-300">
+          <option value="">all types</option>
+          <option value="hospital">hospitals</option>
+          <option value="clinic">clinics</option>
+          <option value="doctors">doctors</option>
+          <option value="health-centre">health centres</option>
+          <option value="other">other</option>
+        </select>
+        <select
+          value={province}
+          onChange={(e) => {
+            setProvince(e.target.value);
+            const r = provinces.find((x) => x.name === e.target.value);
+            onFocusProvince(e.target.value ? (r ?? null) : null);
+          }}
+          className="flex-1 rounded bg-slate-800 px-1 py-1 text-[10px] text-slate-300"
+        >
+          <option value="">all 77 provinces</option>
+          {provinces.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+        </select>
+      </div>
+      <div className="mt-1 text-[10px] text-slate-500">
+        {result ? `${result.total.toLocaleString()} matching records (verified + unverified layers)` : 'loading…'}
+      </div>
+      <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[10px]">
+        {result?.items.map((f) => (
+          <li key={f.id} className="flex justify-between gap-2 rounded px-1 py-0.5 hover:bg-slate-800">
+            <span className="truncate text-slate-300">{f.name === '(unnamed)' ? 'Unnamed OSM facility' : f.name}</span>
+            <span className="shrink-0 text-slate-500">{f.category} · {f.province}{f.layer === 'unverified' ? ' · unverified' : ''}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export default function OpsOverlay({
   state,
   events,
   selectedDroneId,
   onSelectDrone,
   section,
+  onFocusProvince,
 }: {
   state: WorldState;
   events: EngineEvent[];
   selectedDroneId: string | null;
   onSelectDrone: (id: string | null) => void;
   section: string;
+  onFocusProvince: (p: { name: string; capital: [number, number] } | null) => void;
 }) {
   const drones = state.drones;
   const available = drones.filter((d) => d.status === 'idle').length;
@@ -124,6 +200,9 @@ export default function OpsOverlay({
           ))}
         </div>
       </div>
+
+      {/* DIRECTORY */}
+      {section === 'directory' && <DirectoryPanel onFocusProvince={onFocusProvince} />}
 
       {/* EVENT LOG */}
       {(section === 'events' || section === 'overview') && (

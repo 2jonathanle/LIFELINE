@@ -452,11 +452,40 @@ export function queryDirectory(query: DirectoryQuery): { total: number; page: nu
   return { total, page, pageSize, items: items.slice(start, start + pageSize) };
 }
 
-/** Verified facilities of a province for the simulation region (hospitals preferred). */
+/**
+ * Illustrative operational selection for a simulation region: hospitals first,
+ * chosen by isolation + geographic spread (greedy farthest-point sampling from
+ * the provincial capital), then clinics to fill the cap. NOT alphabetical, and
+ * no capacity/demand is implied — this is a demo set, not a needs assessment.
+ */
 export function facilitiesInProvince(province: string, cap = 12): NationalFacility[] {
-  const inProv = directory.filter((f) => f.province === province && f.coordinates);
-  inProv.sort((a, b) => (a.category === 'hospital' ? -1 : 1) - (b.category === 'hospital' ? -1 : 1) || a.name.localeCompare(b.name));
-  return inProv.slice(0, cap);
+  const inProv = directory.filter((f) => f.province === province && f.coordinates && !f.suspectedDuplicateOf);
+  const hospitals = inProv.filter((f) => f.category === 'hospital');
+  const others = inProv.filter((f) => f.category !== 'hospital');
+  const capital = PROVINCES.find((p) => p.name === province)?.capital;
+  const dist = (f: NationalFacility) => (capital ? haversineKm(f.coordinates!, capital) : 0);
+  // greedy farthest-point sampling: start from the most isolated hospital, then
+  // repeatedly add the facility farthest from everything already selected
+  const picked: NationalFacility[] = [];
+  const remaining = [...hospitals].sort((a, b) => isolationKmOf(b) - isolationKmOf(a));
+  if (remaining.length) picked.push(remaining[0]);
+  while (picked.length < Math.min(cap, hospitals.length)) {
+    let best: NationalFacility | null = null;
+    let bestD = -1;
+    for (const f of remaining) {
+      if (picked.includes(f)) continue;
+      const d = Math.min(...picked.map((p) => haversineKm(f.coordinates!, p.coordinates!)), dist(f));
+      if (d > bestD) { bestD = d; best = f; }
+    }
+    if (!best) break;
+    picked.push(best);
+  }
+  // fill any remaining slots with clinics/other facilities, spread out too
+  for (const f of others.sort((a, b) => dist(b) - dist(a))) {
+    if (picked.length >= cap) break;
+    picked.push(f);
+  }
+  return picked.slice(0, cap);
 }
 
 /** Distance to nearest OTHER hospital in the verified directory (isolation signal). */

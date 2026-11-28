@@ -96,8 +96,10 @@ Errors: `400` with `{ error }` on bad input, `404` on unknown routes, `500` on s
 
 ## Nationwide directory vs. simulation region
 
-The **national healthcare directory** (bundled OSM snapshot, 3,030 hospital records across
-Thailand, all coordinates validated inside the Thailand bbox, deduplicated) is independent
+The **national healthcare directory** (bundled OSM snapshot: 5,844 raw records → 5,064
+verified named facilities in the default layer + 780 unnamed/unverifiable records in the
+`unverified` layer; coordinates polygon-validated against GADM boundaries; suspected
+duplicates flagged, not merged) is independent
 of the **simulation region**. Default region is Mae Hong Son; switch with
 `POST /api/config/region {"region":"Tak"}` — the scenario buttons then operate on real
 facilities in that province. The directory endpoints never trigger external requests per

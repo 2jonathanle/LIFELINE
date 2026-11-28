@@ -8,9 +8,10 @@ medical delivery drones.
 
 **Operating country: Thailand** — pilot region Mae Hong Son Province, switchable to
 any of Thailand's 77 provinces (`POST /api/config/region`). A **nationwide healthcare
-directory** (3,030 real OSM hospital records, coordinates validated) backs a national
-map explorer via paginated `/api/directory/*` endpoints — independent of the simulation
-region. Facility names/coordinates are real; hubs are hypothetical; inventories,
+directory** (5,844 mapped OSM records → 5,064 verified named facilities incl. 1,709
+hospitals, coordinates polygon-validated, plus a 780-record unverified data-quality
+layer) backs a clustered national map explorer via paginated `/api/directory/*`
+endpoints — independent of the simulation region. Facility names/coordinates are real; hubs are hypothetical; inventories,
 drones, weather and emergencies are **simulated** and labelled as such.
 Real deployment would require validated flight planning and aviation approvals.
 

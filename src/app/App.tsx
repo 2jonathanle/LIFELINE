@@ -45,6 +45,7 @@ export default function App() {
           selectedDroneId={selectedId && state.drones.some((d) => d.id === selectedId) ? selectedId : null}
           onSelectDrone={setSelectedId}
           section={section}
+          onFocusProvince={setFocusProvince}
         />
         {/* top-right map controls */}
         <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-2">
