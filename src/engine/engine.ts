@@ -1,0 +1,474 @@
+// ============================================================================
+// LogisticsEngine — Person 2's deliverable.
+// Owns the WorldState and advances the simulation. Person 1's UI calls
+// getState() every frame and subscribes to events; the demo drives it via
+// tick() + triggerEmergency()/triggerFlood()/activateStorm().
+// ============================================================================
+import type {
+  DecisionExplanation,
+  Drone,
+  EngineEvent,
+  Hospital,
+  Hub,
+  ItemId,
+  LngLat,
+  Mission,
+  SupplyMap,
+  WorldState,
+} from '../shared/types.ts';
+import { createInitialWorld } from '../shared/region.ts';
+import { alongPath, haversineKm, pathDistanceKm, planRoute, pathHitsStorm } from './geo.ts';
+import { groundSpeedKmh, headwindKmh } from './weather.ts';
+import { CATALOG, PREDICT_HORIZON_H, shortageRisks, supplyWeightKg, urgencyOf } from './inventory.ts';
+import {
+  assess,
+  chooseAssignment,
+  roadMinutes,
+  triagePriority,
+  BATTERY_RESERVE_PCT,
+  type DispatchRequest,
+} from './dispatch.ts';
+import * as analyst from './analyst.ts';
+
+interface Nav {
+  path: LngLat[];
+  distKm: number;
+  dest: LngLat;
+  delivering: boolean;
+  loadKg: number;
+  /** payload carried back to the hub after an aborted/diverted mission */
+  returnSupplies: SupplyMap | null;
+}
+
+const CHARGE_PCT_PER_MIN = 6;
+const LOW_BATTERY_PCT = 5;
+
+export class LogisticsEngine {
+  readonly state: WorldState;
+  private listeners = new Set<(e: EngineEvent) => void>();
+  private nav = new Map<string, Nav>();
+  private pending: DispatchRequest[] = [];
+  private missionCounter = 1;
+  private lastPredictiveMin = -10;
+  private predictedRecently = new Map<string, number>();
+
+  constructor(world: WorldState = createInitialWorld()) {
+    this.state = world;
+  }
+
+  // ------------------------------------------------------------- interface
+  subscribe(fn: (e: EngineEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  getState(): WorldState {
+    return this.state;
+  }
+
+  /** Advance the simulation by dtMin simulated minutes. */
+  tick(dtMin = 1): void {
+    this.state.timeMin += dtMin;
+    this.moveDrones(dtMin);
+    this.consume(dtMin);
+    this.refreshUrgency();
+    this.processPending();
+    if (this.state.timeMin - this.lastPredictiveMin >= 5) {
+      this.lastPredictiveMin = this.state.timeMin;
+      this.predictiveSweep();
+    }
+  }
+
+  runFor(minutes: number, dtMin = 1): void {
+    for (let t = 0; t < minutes; t += dtMin) this.tick(dtMin);
+  }
+
+  // ------------------------------------------------------- scenario API
+  /** Declare an emergency: the engine triages and dispatches autonomously. */
+  triggerEmergency(input: {
+    hospitalId: string;
+    item: ItemId;
+    units: number;
+    severity: 1 | 2 | 3 | 4 | 5;
+    note?: string;
+  }): void {
+    const h = this.hospital(input.hospitalId);
+    if (!h) throw new Error(`unknown hospital ${input.hospitalId}`);
+    const label = CATALOG[input.item].label;
+    const note = input.note ?? `${label} emergency at ${h.name}`;
+    this.emit({
+      type: 'emergency_declared',
+      atMin: this.state.timeMin,
+      hospitalId: h.id,
+      item: input.item,
+      units: input.units,
+      severity: input.severity,
+      note,
+    });
+    this.addExplanation(
+      analyst.explainEmergency(
+        this.state.timeMin, h, label, input.units, input.severity, note, h.inventory[input.item],
+      ),
+    );
+    this.pending.push({
+      hospitalId: h.id,
+      supplies: { [input.item]: input.units },
+      severity: input.severity,
+      kind: 'emergency',
+      note,
+    });
+  }
+
+  /** Cut off road access to a facility (flood / landslide). */
+  triggerFlood(input: { hospitalId: string; cause: string }): void {
+    const h = this.hospital(input.hospitalId);
+    if (!h) throw new Error(`unknown hospital ${input.hospitalId}`);
+    h.roadAccess = false;
+    this.emit({ type: 'road_closed', atMin: this.state.timeMin, hospitalId: h.id, cause: input.cause });
+  }
+
+  /** Activate a storm cell (weather disruption). */
+  activateStorm(stormId: string): void {
+    const s = this.state.weather.storms.find((x) => x.id === stormId);
+    if (!s) throw new Error(`unknown storm ${stormId}`);
+    s.active = true;
+    this.emit({ type: 'storm_activated', atMin: this.state.timeMin, stormId });
+  }
+
+  // ------------------------------------------------------------- internals
+  private emit(e: EngineEvent): void {
+    for (const fn of this.listeners) fn(e);
+  }
+
+  private addExplanation(x: DecisionExplanation): void {
+    this.state.explanations.push(x);
+    if (this.state.explanations.length > 200) this.state.explanations.shift();
+  }
+
+  private hospital(id: string): Hospital | undefined {
+    return this.state.hospitals.find((h) => h.id === id);
+  }
+  private hub(id: string): Hub | undefined {
+    return this.state.hubs.find((h) => h.id === id);
+  }
+  private drone(id: string): Drone | undefined {
+    return this.state.drones.find((d) => d.id === id);
+  }
+
+  private consume(dtMin: number): void {
+    const dtH = dtMin / 60;
+    for (const h of this.state.hospitals) {
+      for (const s of Object.values(h.inventory)) {
+        if (s.consumptionPerHour > 0) {
+          s.units = Math.max(0, s.units - s.consumptionPerHour * dtH);
+        }
+      }
+    }
+  }
+
+  private refreshUrgency(): void {
+    for (const h of this.state.hospitals) h.urgency = urgencyOf(h);
+  }
+
+  private moveDrones(dtMin: number): void {
+    for (const drone of this.state.drones) {
+      if (drone.status === 'charging') {
+        drone.battery = Math.min(100, drone.battery + CHARGE_PCT_PER_MIN * dtMin);
+        if (drone.battery >= 100) drone.status = 'idle';
+        continue;
+      }
+      const nav = this.nav.get(drone.id);
+      if (!nav) continue;
+
+      const here = alongPath(nav.path, nav.distKm);
+      drone.coordinates = here.point;
+
+      // weather reroute: if the remaining path enters an active storm, re-plan
+      const remaining: LngLat[] = [here.point, ...nav.path.slice(here.legIndex + 1)];
+      const storm = this.state.weather.storms.find((s) => pathHitsStorm(remaining, s));
+      if (storm) {
+        nav.path = planRoute(here.point, nav.dest, this.state.weather.storms);
+        nav.distKm = 0;
+        const mission = this.state.missions.find((m) => m.id === drone.currentMissionId);
+        if (mission) {
+          mission.route = nav.path;
+          mission.routeDistanceKm = pathDistanceKm(nav.path);
+          mission.etaMinutes = this.etaOf(nav.path, drone);
+          const x = analyst.explainReroute(this.state.timeMin, mission, storm, mission.etaMinutes);
+          this.addExplanation(x);
+          this.emit({ type: 'reroute', atMin: this.state.timeMin, missionId: mission.id, stormId: storm.id, explanation: x });
+        }
+      }
+
+      const pos = alongPath(nav.path, nav.distKm);
+      const speed = groundSpeedKmh(drone.cruiseSpeedKmh, pos.headingDeg, this.state.weather);
+      const stepKm = (speed * dtMin) / 60;
+      const hw = Math.max(0, headwindKmh(pos.headingDeg, this.state.weather));
+      const loadRatio = Math.min(1, nav.loadKg / drone.payload);
+      const drainPerKm =
+        (100 / drone.range) * (0.65 + 0.35 * loadRatio) * (1 + hw / 80);
+      nav.distKm += stepKm;
+      drone.battery = Math.max(0, drone.battery - drainPerKm * stepKm);
+      const after = alongPath(nav.path, nav.distKm);
+      drone.coordinates = after.point;
+
+      const mission = this.state.missions.find((m) => m.id === drone.currentMissionId);
+      if (mission && nav.delivering) {
+        mission.etaMinutes = Math.max(0, after.remainingKm / speed) * 60;
+      }
+
+      if (drone.battery <= LOW_BATTERY_PCT && mission && mission.status === 'active') {
+        mission.status = 'aborted';
+        this.emit({
+          type: 'mission_aborted',
+          atMin: this.state.timeMin,
+          missionId: mission.id,
+          reason: 'battery critically low — returning to base',
+        });
+        nav.delivering = false;
+        nav.dest = this.hub(drone.homeHubId)?.coordinates ?? nav.dest;
+        nav.path = planRoute(drone.coordinates, nav.dest, this.state.weather.storms);
+        nav.distKm = 0;
+        nav.returnSupplies = mission.supplies;
+        drone.status = 'returning';
+        continue;
+      }
+
+      if (after.done) {
+        if (nav.delivering) this.deliver(drone, nav, mission);
+        else this.arriveHome(drone, nav);
+      }
+    }
+  }
+
+  private etaOf(path: LngLat[], drone: Drone): number {
+    const pos = alongPath(path, 0);
+    const speed = groundSpeedKmh(drone.cruiseSpeedKmh, pos.headingDeg, this.state.weather);
+    return (pathDistanceKm(path) / speed) * 60;
+  }
+
+  private deliver(drone: Drone, nav: Nav, mission: Mission | undefined): void {
+    const h = this.hospital(mission?.hospitalId ?? '');
+    const hub = this.hub(drone.homeHubId);
+    if (mission && h && hub) {
+      for (const [k, v] of Object.entries(mission.supplies)) {
+        const item = k as ItemId;
+        h.inventory[item].units += v ?? 0;
+      }
+      mission.status = 'delivered';
+      mission.deliveredAtMin = this.state.timeMin;
+      const road = roadMinutes(hub.coordinates, h.coordinates, h.roadAccess);
+      const flightMin = this.state.timeMin - mission.createdAtMin;
+      const saved = road !== null ? road - flightMin : null;
+      this.state.stats.deliveriesCompleted += 1;
+      if (saved !== null && saved > 0) this.state.stats.totalTimeSavedMin += saved;
+      const x = analyst.explainDelivered(this.state.timeMin, mission, h, road, saved, flightMin);
+      this.addExplanation(x);
+      this.emit({
+        type: 'delivered',
+        atMin: this.state.timeMin,
+        mission,
+        roadMinutes: road,
+        timeSavedMin: saved,
+        explanation: x,
+      });
+    }
+    // head back home
+    const home = hub?.coordinates ?? nav.dest;
+    drone.status = 'returning';
+    nav.delivering = false;
+    nav.dest = home;
+    nav.path = planRoute(drone.coordinates, home, this.state.weather.storms);
+    nav.distKm = 0;
+    nav.returnSupplies = null;
+  }
+
+  private arriveHome(drone: Drone, nav: Nav): void {
+    const hub = this.hub(drone.homeHubId);
+    if (hub) {
+      drone.coordinates = hub.coordinates;
+      if (nav.returnSupplies) {
+        for (const [k, v] of Object.entries(nav.returnSupplies)) {
+          hub.inventory[k as ItemId].units += v ?? 0;
+        }
+      }
+    }
+    drone.currentMissionId = null;
+    drone.status = drone.battery < 30 ? 'charging' : 'idle';
+    this.nav.delete(drone.id);
+    this.emit({ type: 'drone_returned', atMin: this.state.timeMin, droneId: drone.id });
+  }
+
+  // --------------------------------------------------------- dispatch
+  private processPending(): void {
+    if (this.pending.length === 0) return;
+    this.pending.sort(
+      (a, b) =>
+        triagePriority(b, this.hospital(b.hospitalId) ?? ({ urgency: 0 } as Hospital)) -
+        triagePriority(a, this.hospital(a.hospitalId) ?? ({ urgency: 0 } as Hospital)),
+    );
+    const stillPending: DispatchRequest[] = [];
+    for (const req of this.pending) {
+      const m = this.tryDispatch(req);
+      if (!m) stillPending.push(req);
+    }
+    this.pending = stillPending;
+    // if an emergency is still unserved, preempt the lowest-priority active mission
+    const emergency = this.pending.find((r) => r.kind === 'emergency');
+    if (emergency) this.tryDiversion(emergency);
+  }
+
+  private tryDispatch(req: DispatchRequest): Mission | null {
+    const hospital = this.hospital(req.hospitalId);
+    if (!hospital) return null;
+    const assignment = chooseAssignment(
+      this.state.hubs,
+      this.state.drones,
+      hospital.coordinates,
+      req.supplies,
+      this.state.weather,
+    );
+    if (!assignment) return null;
+    const { hub, drone, f } = assignment;
+    // reserve stock at the hub
+    for (const [k, v] of Object.entries(req.supplies)) {
+      hub.inventory[k as ItemId].units -= v ?? 0;
+    }
+    const route = planRoute(drone.coordinates, hospital.coordinates, this.state.weather.storms);
+    const mission: Mission = {
+      id: `M${this.missionCounter++}`,
+      droneId: drone.id,
+      hospitalId: hospital.id,
+      originHubId: hub.id,
+      supplies: { ...req.supplies },
+      route,
+      routeDistanceKm: pathDistanceKm(route),
+      etaMinutes: f.etaMin,
+      status: 'active',
+      priority: triagePriority(req, hospital),
+      kind: req.kind,
+      note: req.note,
+      createdAtMin: this.state.timeMin,
+      deliveredAtMin: null,
+    };
+    drone.status = 'outbound';
+    drone.currentMissionId = mission.id;
+    this.nav.set(drone.id, {
+      path: route,
+      distKm: 0,
+      dest: hospital.coordinates,
+      delivering: true,
+      loadKg: supplyWeightKg(req.supplies),
+      returnSupplies: null,
+    });
+    this.state.missions.push(mission);
+    this.state.stats.missionsDispatched += 1;
+    if (req.kind === 'predictive') this.state.stats.predictiveDispatches += 1;
+
+    // count rejected alternatives for the explanation
+    let alternatives = 0;
+    let firstRejection: string | null = null;
+    for (const d of this.state.drones) {
+      if (d.id === drone.id || d.currentMissionId !== null) continue;
+      const h2 = this.hub(d.homeHubId);
+      if (!h2) continue;
+      const a = assess(d, d.coordinates, hospital.coordinates, h2.coordinates, req.supplies, this.state.weather);
+      if (!a.ok) {
+        alternatives++;
+        if (!firstRejection) firstRejection = `${d.name}: ${a.reasons[0]}`;
+      } else {
+        alternatives++;
+      }
+    }
+    const activeStorms = this.state.weather.storms.filter((s) => s.active).length;
+    const x = analyst.explainDispatch(
+      this.state.timeMin, mission, drone, hub, hospital, f,
+      this.state.weather.windKmh, activeStorms, alternatives, firstRejection,
+    );
+    this.addExplanation(x);
+    this.emit({ type: 'mission_dispatched', atMin: this.state.timeMin, mission, explanation: x });
+    return mission;
+  }
+
+  /** Preempt the lowest-priority active mission so its drone can serve the emergency. */
+  private tryDiversion(emergency: DispatchRequest): void {
+    const emergencyPriority = triagePriority(emergency, this.hospital(emergency.hospitalId) ?? ({ urgency: 1 } as Hospital));
+    const candidates = this.state.missions
+      .filter((m) => m.status === 'active' && m.priority < emergencyPriority)
+      .sort((a, b) => a.priority - b.priority);
+    const victim = candidates[0];
+    if (!victim) return;
+    const drone = this.drone(victim.droneId);
+    if (!drone) return;
+    victim.status = 'aborted';
+    const nav = this.nav.get(drone.id);
+    const home = this.hub(drone.homeHubId)?.coordinates;
+    if (nav && home) {
+      nav.delivering = false;
+      nav.dest = home;
+      nav.path = planRoute(drone.coordinates, home, this.state.weather.storms);
+      nav.distKm = 0;
+      nav.returnSupplies = victim.supplies;
+    }
+    drone.status = 'returning';
+    const x = analyst.explainDiversion(
+      this.state.timeMin,
+      victim,
+      drone,
+      `Emergency priority ${emergencyPriority} exceeds mission ${victim.id} priority ${victim.priority}.`,
+    );
+    this.addExplanation(x);
+    this.emit({
+      type: 'mission_diverted',
+      atMin: this.state.timeMin,
+      abortedMissionId: victim.id,
+      reason: x.headline,
+      explanation: x,
+    });
+  }
+
+  // ------------------------------------------------- predictive layer
+  private predictiveSweep(): void {
+    for (const h of this.state.hospitals) {
+      const risks = shortageRisks(h);
+      for (const risk of risks) {
+        const key = `${h.id}:${risk.item}`;
+        const last = this.predictedRecently.get(key) ?? -Infinity;
+        if (this.state.timeMin - last < 120) continue;
+        // skip if an active mission already carries this item to this hospital
+        const covered = this.state.missions.some(
+          (m) =>
+            m.status === 'active' &&
+            m.hospitalId === h.id &&
+            (m.supplies[risk.item] ?? 0) > 0,
+        );
+        if (covered) continue;
+        const s = h.inventory[risk.item];
+        const needed = Math.max(1, Math.min(12, Math.ceil(s.consumptionPerHour * PREDICT_HORIZON_H * 1.5 - s.units)));
+        // only if some hub actually holds the stock
+        const hubWithStock = this.state.hubs.find((hub) => hub.inventory[risk.item].units >= needed);
+        if (!hubWithStock) continue;
+        this.predictedRecently.set(key, this.state.timeMin);
+        const x = analyst.explainShortage(this.state.timeMin, h, risk.label, risk.hoursLeft, PREDICT_HORIZON_H);
+        this.addExplanation(x);
+        this.emit({
+          type: 'shortage_predicted',
+          atMin: this.state.timeMin,
+          hospitalId: h.id,
+          item: risk.item,
+          hoursLeft: risk.hoursLeft,
+          horizonH: PREDICT_HORIZON_H,
+        });
+        this.pending.push({
+          hospitalId: h.id,
+          supplies: { [risk.item]: needed },
+          severity: risk.hoursLeft < 2 ? 4 : 2,
+          kind: 'predictive',
+          note: `Predictive resupply: ${risk.label} projected stockout in ${risk.hoursLeft.toFixed(1)}h at ${h.name}`,
+        });
+      }
+    }
+  }
+}
+
+export { haversineKm, BATTERY_RESERVE_PCT };
