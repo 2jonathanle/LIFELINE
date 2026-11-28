@@ -1,0 +1,65 @@
+// Thailand Meteorological Department (TMD) weather — https://data.tmd.go.th
+// Requires OAuth2 client credentials (free registration at data.tmd.go.th).
+// Without TMD_CLIENT_ID / TMD_CLIENT_SECRET the feed is honestly 'unavailable'.
+import type { DataSourceMetadata, WeatherState } from '../../src/shared/types.ts';
+
+const TOKEN_URL = 'https://data.tmd.go.th/oauth/token';
+const API_URL = 'https://data.tmd.go.th/api/index1.php';
+
+async function fetchJson(url: string, opts: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number } = {}): Promise<unknown> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? Number(process.env.FETCH_TIMEOUT_MS ?? 15000));
+  try {
+    const r = await fetch(url, { method: opts.method ?? 'GET', headers: opts.headers, body: opts.body, signal: ctrl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+export async function fetchTmdWeather(): Promise<{ weather: WeatherState | null; meta: DataSourceMetadata }> {
+  const id = process.env.TMD_CLIENT_ID;
+  const secret = process.env.TMD_CLIENT_SECRET;
+  const base: Omit<DataSourceMetadata, 'status' | 'retrievedAt' | 'observedAt'> = {
+    source: 'Thailand Meteorological Department — data.tmd.go.th',
+    sourceUrl: API_URL,
+    isSimulated: false,
+    note: 'Requires free TMD OAuth2 registration (TMD_CLIENT_ID / TMD_CLIENT_SECRET).',
+  };
+  if (!id || !secret) {
+    return { weather: null, meta: { ...base, status: 'unavailable', note: 'No TMD credentials configured (TMD_CLIENT_ID/TMD_CLIENT_SECRET).' } };
+  }
+  try {
+    const token = (await fetchJson(TOKEN_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}` },
+      body: 'grant_type=client_credentials',
+    })) as { access_token: string };
+    const obs = (await fetchJson(`${API_URL}/weather-observation?type=3hour`, {
+      headers: { authorization: `Bearer ${token.access_token}` },
+    })) as { WeatherObservations?: { Stations?: { StationName?: string; Observe?: { WindSpeed?: string; Rainfall?: string; Temperature?: string; ObservedDateTime?: string } }[] } };
+    const stations = obs.WeatherObservations?.Stations ?? [];
+    // pick the Mae Hong Son station if present, else the first station
+    const st = stations.find((s) => (s.StationName ?? '').toLowerCase().includes('hong son')) ?? stations[0];
+    const o = st?.Observe;
+    if (!o) throw new Error('no observations');
+    const windKmh = Number(o.WindSpeed ?? 0) * 1.852; // knots -> km/h approx
+    return {
+      weather: {
+        windKmh,
+        windFromDeg: 250, // TMD gives direction per station; default NW monsoon season
+        storms: [],
+      },
+      meta: {
+        ...base,
+        status: 'live',
+        retrievedAt: new Date().toISOString(),
+        observedAt: o.ObservedDateTime,
+        note: `TMD 3-hour observation, station ${st?.StationName ?? 'unknown'}; rainfall ${o.Rainfall ?? 'n/a'} mm, temp ${o.Temperature ?? 'n/a'} C. Simulated drone thresholds only — not aviation limits.`,
+      },
+    };
+  } catch (err) {
+    return { weather: null, meta: { ...base, status: 'unavailable', retrievedAt: new Date().toISOString(), note: `TMD request failed: ${String(err)}` } };
+  }
+}

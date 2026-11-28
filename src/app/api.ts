@@ -1,7 +1,7 @@
 // Backend client — the UI talks to the Express backend over REST and never
 // runs the simulation locally. Method names mirror the old engine facade so
 // the panels didn't need to change.
-import type { ItemId } from '../shared/types.ts';
+import type { ItemId, OperatingMode } from '../shared/types.ts';
 
 export interface BackendClient {
   triggerFlood(input: { hospitalId: string; cause: string }): Promise<void>;
@@ -14,6 +14,7 @@ export interface BackendClient {
   }): Promise<void>;
   activateStorm(stormId: string): Promise<void>;
   setSpeed(speed: number): Promise<void>;
+  setMode(mode: OperatingMode): Promise<void>;
   reset(): Promise<void>;
 }
 
@@ -31,5 +32,6 @@ export const backend: BackendClient = {
   triggerEmergency: (input) => post('/api/scenarios/emergency', input),
   activateStorm: () => post('/api/scenarios/storm-cell'),
   setSpeed: (speed) => post('/api/simulation/speed', { speed }),
+  setMode: (mode) => post('/api/config/mode', { mode }),
   reset: () => post('/api/simulation/reset'),
 };

@@ -70,9 +70,9 @@ shows this.
 ## Demo triggers (for the live pitch)
 
 ```ts
-engine.triggerFlood({ hospitalId: 'khaplu_clinic', cause: 'Flooding cuts the valley road' });
-engine.triggerEmergency({ hospitalId: 'khaplu_clinic', item: 'blood_o_neg', units: 6, severity: 5, note: 'Mass-casualty incident' });
-engine.activateStorm('storm_karakoram'); // mid-flight, forces a reroute
+engine.triggerFlood({ hospitalId: 'pai_hospital', cause: 'Flooding cuts the Pai valley road (Route 1095)' });
+engine.triggerEmergency({ hospitalId: 'pai_hospital', item: 'blood_o_neg', units: 6, severity: 5, note: 'Mass-casualty incident at Pai Hospital' });
+engine.activateStorm('storm_pai_corridor'); // mid-flight, forces a reroute
 ```
 
 `npm run sim` runs this exact scenario headlessly and prints the timeline —

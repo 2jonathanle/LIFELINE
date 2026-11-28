@@ -1,6 +1,8 @@
 # LIFELINE backend API contract (for Person 1 / frontend)
 
 Backend: Express + TypeScript, authoritative simulation state lives **server-side**.
+Operating country is always **Thailand** (pilot region: Mae Hong Son Province).
+
 Start it independently of the frontend:
 
 ```bash
@@ -14,6 +16,17 @@ The server runs its own simulation clock (default 5 sim-minutes per real second;
 `POST /api/simulation/speed {"speed": 0}` pauses it for manual ticking). The frontend
 only **reads** state (poll `GET /api/state` every ~200 ms) and **triggers** scenarios.
 
+## Operating modes (same engine, different data inputs)
+
+| Mode | Data | Use |
+|---|---|---|
+| `demo` (default) | Local Thailand dataset: real OSM-verified facility coordinates + explicitly simulated inventory/drones/weather/emergencies. Works offline, deterministic. | Hackathon presentation |
+| `real-world` | Live Thai public datasets where accessible (OSM facilities; TMD weather, GISTDA floods, MOPH registry need API keys — see env vars). Inventory/drones/missions stay simulated and labelled. Unavailable feeds are reported honestly, never silently replaced with demo data. | Exploring real Thai data |
+
+Mode + provenance are owned by the backend and exposed in `/api/state` as
+`mode` and `dataSources: DataSourceMetadata[]` (`status: live | cached | stale |
+simulated | unavailable`, `isSimulated`, `retrievedAt`, `observedAt`).
+
 ## Endpoints
 
 | Method | Path | Description |
@@ -26,8 +39,8 @@ only **reads** state (poll `GET /api/state` every ~200 ms) and **triggers** scen
 | GET | `/api/missions` | `{ missions: Mission[] }` |
 | GET | `/api/events` | `{ events: EngineEvent[] }` |
 | GET | `/api/predictions` | `{ predictions: Prediction[] }` |
-| POST | `/api/scenarios/flood-blood` | Scenario A: flood cuts Khaplu road + severity-5 O− blood emergency, auto-dispatched |
-| POST | `/api/scenarios/storm-cell` | Scenario B: activate the Karakoram storm cell (active missions reroute) |
+| POST | `/api/scenarios/flood-blood` | Scenario A: flood cuts Pai Hospital road + severity-5 O− blood emergency, auto-dispatched |
+| POST | `/api/scenarios/storm-cell` | Scenario B: activate the Pai corridor storm cell (active missions reroute) |
 | POST | `/api/scenarios/flood` | `{ hospitalId, cause }` |
 | POST | `/api/scenarios/emergency` | `{ hospitalId, item, units, severity, note? }` |
 | POST | `/api/predictions/run` | Run the predictive shortage sweep now → `{ predictions }` |
@@ -72,10 +85,23 @@ Errors: `400` with `{ error }` on bad input, `404` on unknown routes, `500` on s
 ## Demo flow over the API
 
 ```bash
-curl -X POST localhost:4000/api/scenarios/flood-blood   # emergency dispatched
+curl -X POST localhost:4000/api/scenarios/flood-blood   # emergency dispatched (Pai Hospital, Thailand)
 curl -X POST localhost:4000/api/scenarios/storm-cell    # mid-flight reroute
 curl localhost:4000/api/state                            # watch drone coords + ETA change
+curl -X POST localhost:4000/api/config/mode -H 'content-type: application/json' -d '{"mode":"real-world"}'
+curl localhost:4000/api/real-world/data-sources          # per-feed live/cached/unavailable status
 curl -X POST localhost:4000/api/simulation/reset        # reproducible reset
 ```
 
-All data is simulated (aircraft, inventories, weather, timings).
+## Environment variables (real-world mode)
+
+| Var | Source | Without it |
+|---|---|---|
+| `TMD_CLIENT_ID` / `TMD_CLIENT_SECRET` | Thailand Meteorological Department OAuth (data.tmd.go.th, free registration) | weather feed `unavailable` |
+| `GISTDA_API_KEY` | GISTDA disaster open API (disaster.gistda.or.th) | flood feed `unavailable` |
+| `MOPH_API_KEY` | MOPH open data / HCODE (opendata.moph.go.th) | facility registry `unavailable` (OSM used instead) |
+| `PORT` | backend port (default 4000) | — |
+| `FETCH_TIMEOUT_MS` | external fetch timeout | 15000 |
+
+Facility geography is real (OpenStreetMap, © ODbL). Aircraft, inventories, weather
+thresholds, emergencies and timings are simulated unless a live feed above is configured.

@@ -1,7 +1,7 @@
 // ============================================================================
 // LIFELINE headless demo — run with: npm run sim
-// Rehearses the exact judge scenario end-to-end and prints the event timeline.
-// ALL DATA IS SIMULATED (aircraft, inventories, weather, flight times).
+// Rehearses the exact judge scenario end-to-end (Thailand, Mae Hong Son).
+// ALL DATA IS SIMULATED except facility geography (OSM-verified).
 // ============================================================================
 import { LogisticsEngine } from '../engine/engine.ts';
 import { CATALOG, shortageRisks } from '../engine/inventory.ts';
@@ -20,12 +20,12 @@ const say = (s = '') => console.log(s);
 const hr = (s: string) => say(`\n=== ${s} ${'='.repeat(Math.max(0, 70 - s.length))}`);
 
 say('LIFELINE — intelligent medical logistics network (SIMULATED DEMO)');
-say('Region: remote mountainous district. 2 distribution centres, 5 facilities, 4 drones.');
+say('Country: Thailand. Pilot region: Mae Hong Son Province (mountainous, remote communities).');
 
 // ---------------------------------------------------------------- network
 hr('1. OPERATIONAL NETWORK');
 for (const hub of engine.state.hubs) {
-  say(`  HUB  ${hub.name} @ ${hub.coordinates.join(', ')}`);
+  say(`  HUB  ${hub.name} @ ${hub.coordinates.join(', ')}${hub.hypothetical ? ' [hypothetical]' : ''}`);
   for (const d of engine.state.drones.filter((d) => d.homeHubId === hub.id)) {
     say(`       ${d.name}: battery ${d.battery.toFixed(0)}%, payload ${d.payload} kg, range ${d.range} km, ${d.status}`);
   }
@@ -38,36 +38,32 @@ for (const h of engine.state.hospitals) {
 // ---------------------------------------------------------------- baseline
 hr('2. AUTONOMOUS BASELINE (t+0 to t+30m) — predictive layer running');
 engine.runFor(30);
-const predictive = events.filter((e) => e.type === 'shortage_predicted');
-for (const e of predictive) {
+for (const e of events.filter((e) => e.type === 'shortage_predicted')) {
   if (e.type === 'shortage_predicted') {
     const h = engine.state.hospitals.find((x) => x.id === e.hospitalId);
     say(`  ${clock(e.atMin)} PREDICTED SHORTAGE: ${CATALOG[e.item as ItemId].label} at ${h?.name} in ${e.hoursLeft.toFixed(1)}h -> resupply queued`);
   }
 }
-const dispatched1 = events.filter((e) => e.type === 'mission_dispatched');
-for (const e of dispatched1) {
-  if (e.type === 'mission_dispatched') {
-    say(`  ${clock(e.atMin)} DISPATCH ${e.mission.id}: ${e.explanation.headline}`);
-  }
+for (const e of events.filter((e) => e.type === 'mission_dispatched')) {
+  if (e.type === 'mission_dispatched') say(`  ${clock(e.atMin)} DISPATCH ${e.mission.id}: ${e.explanation.headline}`);
 }
 
 // ---------------------------------------------------------------- emergency
-hr('3. EMERGENCY: flooding cuts off Khaplu + mass-casualty blood need');
-engine.triggerFlood({ hospitalId: 'khaplu_clinic', cause: 'Flash flooding cuts the valley road — surface route to Khaplu is gone' });
+hr('3. EMERGENCY: flooding cuts off Pai + mass-casualty blood need');
+engine.triggerFlood({ hospitalId: 'pai_hospital', cause: 'Flash flooding cuts the Pai valley road (Route 1095)' });
 engine.triggerEmergency({
-  hospitalId: 'khaplu_clinic',
+  hospitalId: 'pai_hospital',
   item: 'blood_o_neg',
   units: 6,
   severity: 5,
-  note: 'Mass-casualty incident at Khaplu Rural Clinic; 6 units O- blood required immediately',
+  note: 'Mass-casualty incident at Pai Hospital; 6 units O- blood required immediately',
 });
-const khaplu = engine.state.hospitals.find((h) => h.id === 'khaplu_clinic')!;
-const hubSkardu = engine.state.hubs.find((h) => h.id === 'hub_skardu')!;
-const roadIfOpen = roadMinutes(hubSkardu.coordinates, khaplu.coordinates, true);
-const road = roadMinutes(hubSkardu.coordinates, khaplu.coordinates, false);
-say(`  ${clock(engine.state.timeMin)} Khaplu road access: ${khaplu.roadAccess ? 'open' : 'CUT OFF'} (road ETA now: ${road === null ? 'UNAVAILABLE' : fmtMin(road)}; had the road stayed open: ${roadIfOpen !== null ? fmtMin(roadIfOpen) : 'n/a'} vs ~52 min by drone)`);
-say(`  Direct line Skardu->Khaplu: ${haversineKm(hubSkardu.coordinates, khaplu.coordinates).toFixed(0)} km`);
+const pai = engine.state.hospitals.find((h) => h.id === 'pai_hospital')!;
+const hubMhs = engine.state.hubs.find((h) => h.id === 'hub_maehongson')!;
+const roadIfOpen = roadMinutes(hubMhs.coordinates, pai.coordinates, true);
+const road = roadMinutes(hubMhs.coordinates, pai.coordinates, false);
+say(`  ${clock(engine.state.timeMin)} Pai road access: ${pai.roadAccess ? 'open' : 'CUT OFF'} (road ETA now: ${road === null ? 'UNAVAILABLE' : fmtMin(road)}; had the road stayed open: ${roadIfOpen !== null ? fmtMin(roadIfOpen) : 'n/a'})`);
+say(`  Direct line Mae Hong Son -> Pai: ${haversineKm(hubMhs.coordinates, pai.coordinates).toFixed(0)} km`);
 engine.tick(1); // let the engine dispatch
 const em = events.filter((e) => e.type === 'mission_dispatched').at(-1);
 if (em && em.type === 'mission_dispatched') {
@@ -76,10 +72,10 @@ if (em && em.type === 'mission_dispatched') {
 }
 
 // ------------------------------------------------- weather disruption mid-flight
-hr('4. WEATHER DISRUPTION mid-flight — storm cell activates over the direct route');
-engine.runFor(8); // drone gets well and truly into the corridor
-engine.activateStorm('storm_karakoram');
-say(`  ${clock(engine.state.timeMin)} Storm 'Karakoram storm cell' ACTIVE (radius 16 km, wind 60 km/h)`);
+hr('4. WEATHER DISRUPTION mid-flight — storm cell activates over the Pai corridor');
+engine.runFor(8);
+engine.activateStorm('storm_pai_corridor');
+say(`  ${clock(engine.state.timeMin)} Storm 'Pai corridor storm cell' ACTIVE (radius 14 km, wind 55 km/h)`);
 engine.runFor(2);
 const reroute = events.find((e) => e.type === 'reroute');
 if (reroute && reroute.type === 'reroute') {
@@ -104,7 +100,7 @@ if (delivered && delivered.type === 'delivered') {
   say(`  Drone ${drone.name} battery after delivery leg: ${drone.battery.toFixed(0)}% (reserve floor 20%)`);
   say(`  ${delivered.roadMinutes === null ? 'Road route was cut off by flooding — the drone was the only viable option.' : `Road would have taken ${fmtMin(delivered.roadMinutes)}; time saved ${delivered.timeSavedMin !== null ? fmtMin(delivered.timeSavedMin) : 'n/a'}.`}`);
 }
-engine.runFor(90); // let everything fly home
+engine.runFor(90);
 
 // ---------------------------------------------------------------- summary
 hr('6. NETWORK STATE AFTER SCENARIO');
@@ -113,7 +109,7 @@ say(`  Deliveries completed: ${engine.state.stats.deliveriesCompleted} | total t
 for (const d of engine.state.drones) {
   say(`  ${d.name}: ${d.status}, battery ${d.battery.toFixed(0)}%, at ${d.coordinates.map((x) => x.toFixed(3)).join(', ')}`);
 }
-say('  Khaplu O- blood after delivery: ' + engine.state.hospitals.find((h) => h.id === 'khaplu_clinic')!.inventory.blood_o_neg.units.toFixed(1) + ' units');
+say('  Pai O- blood after delivery: ' + engine.state.hospitals.find((h) => h.id === 'pai_hospital')!.inventory.blood_o_neg.units.toFixed(1) + ' units');
 
 hr('EVENT TIMELINE');
 for (const e of events) {
@@ -132,4 +128,4 @@ for (const e of events) {
   }
 }
 
-say('\nAll aircraft, inventories, weather and timings are SIMULATED. Real deployment would require validated flight planning and aviation approvals.');
+say('\nFacility geography is real (OSM-verified, Mae Hong Son, Thailand); aircraft, inventories, weather and timings are SIMULATED. Real deployment would require validated flight planning and aviation approvals.');

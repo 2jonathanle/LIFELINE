@@ -6,24 +6,24 @@ import { assess, chooseAssignment, roadMinutes, triagePriority, BATTERY_RESERVE_
 import { hoursUntilStockout, shortageRisks, supplyWeightKg, urgencyOf } from '../src/engine/inventory.ts';
 import type { Drone, EngineEvent, StormCell } from '../src/shared/types.ts';
 
-const SKARDU: [number, number] = [75.6333, 35.2972];
-const KHAPLU: [number, number] = [76.2, 35.9167];
+const MHS: [number, number] = [97.9667, 19.3015];
+const PAI: [number, number] = [98.4377, 19.3615];
 
-test('geo: haversine Skardu->Khaplu is ~86 km; alongPath endpoints sane', () => {
-  const d = haversineKm(SKARDU, KHAPLU);
-  assert.ok(d > 75 && d < 95, `distance ${d}`);
-  const path = planRoute(SKARDU, KHAPLU, []);
+test('geo: haversine Mae Hong Son->Pai is ~50 km; alongPath endpoints sane', () => {
+  const d = haversineKm(MHS, PAI);
+  assert.ok(d > 40 && d < 60, `distance ${d}`);
+  const path = planRoute(MHS, PAI, []);
   assert.equal(path.length, 2);
-  assert.ok(alongPath(path, 0).point[0] === SKARDU[0]);
+  assert.ok(alongPath(path, 0).point[0] === MHS[0]);
   assert.ok(alongPath(path, d).done);
   assert.ok(pathDistanceKm(path) >= d - 1e-6);
 });
 
 test('geo: route avoids an active storm on the direct line', () => {
-  const storm: StormCell = { id: 's', label: 's', center: [75.93, 35.63], radiusKm: 16, windKmh: 60, active: true };
-  const direct = planRoute(SKARDU, KHAPLU, []);
+  const storm: StormCell = { id: 's', label: 's', center: [98.2, 19.331], radiusKm: 14, windKmh: 60, active: true };
+  const direct = planRoute(MHS, PAI, []);
   assert.ok(pathHitsStorm(direct, storm), 'direct line should hit the storm');
-  const routed = planRoute(SKARDU, KHAPLU, [storm]);
+  const routed = planRoute(MHS, PAI, [storm]);
   assert.ok(!pathHitsStorm(routed, storm), 'planned route must avoid the storm');
   assert.ok(pathDistanceKm(routed) > pathDistanceKm(direct), 'detour is longer');
 });
@@ -32,19 +32,19 @@ test('inventory: stockout math and urgency', () => {
   assert.equal(hoursUntilStockout(2, 0.4), 5);
   assert.equal(hoursUntilStockout(5, 0), Infinity);
   const w = createInitialWorld();
-  const hushe = w.hospitals.find((h) => h.id === 'hushe_clinic')!;
-  const risks = shortageRisks(hushe);
+  const maeLaNoi = w.hospitals.find((h) => h.id === 'mae_la_noi_hospital')!;
+  const risks = shortageRisks(maeLaNoi);
   assert.ok(risks.some((r) => r.item === 'insulin' && r.hoursLeft === 5));
-  assert.ok(urgencyOf(hushe) > 0.3);
+  assert.ok(urgencyOf(maeLaNoi) > 0.3);
   assert.ok(supplyWeightKg({ blood_o_neg: 6 }) > 2.5 && supplyWeightKg({ blood_o_neg: 6 }) < 3);
 });
 
 test('dispatch: triage priority rises with severity and urgency', () => {
   const w = createInitialWorld();
-  const khaplu = w.hospitals.find((h) => h.id === 'khaplu_clinic')!;
-  khaplu.urgency = 1;
-  const low = triagePriority({ hospitalId: khaplu.id, supplies: { insulin: 2 }, severity: 1, kind: 'predictive', note: '' }, khaplu);
-  const high = triagePriority({ hospitalId: khaplu.id, supplies: { blood_o_neg: 6 }, severity: 5, kind: 'emergency', note: '' }, khaplu);
+  const pai = w.hospitals.find((h) => h.id === 'pai_hospital')!;
+  pai.urgency = 1;
+  const low = triagePriority({ hospitalId: pai.id, supplies: { insulin: 2 }, severity: 1, kind: 'predictive', note: '' }, pai);
+  const high = triagePriority({ hospitalId: pai.id, supplies: { blood_o_neg: 6 }, severity: 5, kind: 'emergency', note: '' }, pai);
   assert.ok(high > low);
   assert.ok(high <= 100);
 });
@@ -53,38 +53,42 @@ test('dispatch: feasibility rejects overweight and out-of-range drones', () => {
   const w = createInitialWorld();
   const base = w.drones[0];
   const heavy: Drone = { ...base, payload: 0.5 };
-  const r1 = assess(heavy, SKARDU, KHAPLU, SKARDU, { blood_o_neg: 6 }, w.weather);
+  const r1 = assess(heavy, MHS, PAI, MHS, { blood_o_neg: 6 }, w.weather);
   assert.equal(r1.ok, false);
   assert.ok(r1.reasons.some((r) => r.includes('payload')));
   const far: [number, number] = [70.0, 33.0];
-  const r2 = assess({ ...base, range: 40 }, SKARDU, far, SKARDU, { insulin: 2 }, w.weather);
+  const r2 = assess({ ...base, range: 40 }, MHS, far, MHS, { insulin: 2 }, w.weather);
   assert.equal(r2.ok, false);
-  const ok = assess(base, SKARDU, KHAPLU, SKARDU, { blood_o_neg: 6 }, w.weather);
+  const ok = assess(base, MHS, PAI, MHS, { blood_o_neg: 6 }, w.weather);
   assert.equal(ok.ok, true, ok.reasons.join('; '));
   assert.ok(ok.batteryNeededPct > BATTERY_RESERVE_PCT);
-  assert.ok(ok.etaMin > 30 && ok.etaMin < 90);
+  assert.ok(ok.etaMin > 15 && ok.etaMin < 90);
 });
 
 test('dispatch: chooseAssignment picks a feasible drone and respects hub stock', () => {
   const w = createInitialWorld();
-  const a = chooseAssignment(w.hubs, w.drones, KHAPLU, { blood_o_neg: 6 }, w.weather);
+  const a = chooseAssignment(w.hubs, w.drones, PAI, { blood_o_neg: 6 }, w.weather);
   assert.ok(a);
-  assert.equal(a!.hub.id, 'hub_skardu'); // nearest hub with stock
+  assert.equal(a!.hub.id, 'hub_maehongson'); // nearest hub with stock
   assert.ok(a!.f.ok);
-  // drain Skardu's O- stock below request -> no fallback: Gilgit is ~170 km
-  // from Khaplu, beyond the X1's practical round-trip range
-  w.hubs.find((h) => h.id === 'hub_skardu')!.inventory.blood_o_neg.units = 1;
-  const b = chooseAssignment(w.hubs, w.drones, KHAPLU, { blood_o_neg: 6 }, w.weather);
-  assert.equal(b, null);
+  // drain Mae Hong Son's O- stock below request -> falls back to Chiang Mai hub
+  w.hubs.find((h) => h.id === 'hub_maehongson')!.inventory.blood_o_neg.units = 1;
+  const b = chooseAssignment(w.hubs, w.drones, PAI, { blood_o_neg: 6 }, w.weather);
+  assert.ok(b);
+  assert.equal(b!.hub.id, 'hub_chiangmai');
+  // drain both hubs -> honestly no assignment
+  w.hubs.find((h) => h.id === 'hub_chiangmai')!.inventory.blood_o_neg.units = 0;
+  const c = chooseAssignment(w.hubs, w.drones, PAI, { blood_o_neg: 6 }, w.weather);
+  assert.equal(c, null);
 });
 
-test('engine: predictive layer auto-dispatches insulin to Hushe within the horizon', () => {
+test('engine: predictive layer auto-dispatches insulin to Mae La Noi within the horizon', () => {
   const e = new LogisticsEngine();
   const events: EngineEvent[] = [];
   e.subscribe((ev) => events.push(ev));
   e.runFor(10);
-  const predicted = events.find((x) => x.type === 'shortage_predicted' && x.hospitalId === 'hushe_clinic');
-  assert.ok(predicted, 'expected a shortage_predicted event for hushe');
+  const predicted = events.find((x) => x.type === 'shortage_predicted' && x.hospitalId === 'mae_la_noi_hospital');
+  assert.ok(predicted, 'expected a shortage_predicted event for maeLaNoi');
   const dispatched = events.find((x) => x.type === 'mission_dispatched');
   assert.ok(dispatched, 'expected a dispatch');
   if (dispatched?.type === 'mission_dispatched') {
@@ -98,9 +102,9 @@ test('engine: full emergency scenario — flood + blood dispatch + storm reroute
   const events: EngineEvent[] = [];
   e.subscribe((ev) => events.push(ev));
   e.runFor(5);
-  e.triggerFlood({ hospitalId: 'khaplu_clinic', cause: 'flood' });
-  const before = e.state.hospitals.find((h) => h.id === 'khaplu_clinic')!.inventory.blood_o_neg.units;
-  e.triggerEmergency({ hospitalId: 'khaplu_clinic', item: 'blood_o_neg', units: 6, severity: 5, note: 'MCI' });
+  e.triggerFlood({ hospitalId: 'pai_hospital', cause: 'flood' });
+  const before = e.state.hospitals.find((h) => h.id === 'pai_hospital')!.inventory.blood_o_neg.units;
+  e.triggerEmergency({ hospitalId: 'pai_hospital', item: 'blood_o_neg', units: 6, severity: 5, note: 'MCI' });
   e.tick(1);
   const mission = e.state.missions.find((m) => m.kind === 'emergency');
   assert.ok(mission, 'emergency mission created');
@@ -113,7 +117,7 @@ test('engine: full emergency scenario — flood + blood dispatch + storm reroute
 
   // activate the storm mid-flight and force a reroute
   e.runFor(8);
-  e.activateStorm('storm_karakoram');
+  e.activateStorm('storm_pai_corridor');
   e.runFor(2);
   const reroute = events.find((x) => x.type === 'reroute');
   assert.ok(reroute, 'expected reroute event');
@@ -128,7 +132,7 @@ test('engine: full emergency scenario — flood + blood dispatch + storm reroute
     guard++;
   }
   assert.equal(e.state.missions.find((m) => m.id === mission!.id)!.status, 'delivered');
-  const after = e.state.hospitals.find((h) => h.id === 'khaplu_clinic')!.inventory.blood_o_neg.units;
+  const after = e.state.hospitals.find((h) => h.id === 'pai_hospital')!.inventory.blood_o_neg.units;
   assert.ok(after > before, `hospital stock increased (${before} -> ${after})`);
   const delivered = events.find((x) => x.type === 'delivered' && x.mission.id === mission!.id);
   if (!delivered || delivered.type !== 'delivered') assert.fail('expected delivered event for emergency mission');
@@ -136,7 +140,7 @@ test('engine: full emergency scenario — flood + blood dispatch + storm reroute
   assert.equal(delivered.timeSavedMin, null);
   assert.ok(drone.battery >= 0);
   // battery never planned below reserve at dispatch time
-  const a = assess(drone, SKARDU, KHAPLU, SKARDU, { blood_o_neg: 6 }, e.state.weather);
+  const a = assess(drone, MHS, PAI, MHS, { blood_o_neg: 6 }, e.state.weather);
   assert.ok(a.batteryNeededPct >= BATTERY_RESERVE_PCT);
 });
 
@@ -144,7 +148,7 @@ test('engine: delivery with road open reports positive time saved', () => {
   const e = new LogisticsEngine();
   const events: EngineEvent[] = [];
   e.subscribe((ev) => events.push(ev));
-  e.triggerEmergency({ hospitalId: 'shigar_clinic', item: 'antivenom', units: 3, severity: 4, note: 'snake bite' });
+  e.triggerEmergency({ hospitalId: 'khun_yuam_hospital', item: 'antivenom', units: 3, severity: 4, note: 'snake bite' });
   let guard = 0;
   while (e.state.stats.deliveriesCompleted === 0 && guard < 400) {
     e.tick(1);
@@ -157,9 +161,9 @@ test('engine: delivery with road open reports positive time saved', () => {
 });
 
 test('engine: roadMinutes null when cut off, ~1.7x circuity otherwise', () => {
-  assert.equal(roadMinutes(SKARDU, KHAPLU, false), null);
-  const r = roadMinutes(SKARDU, KHAPLU, true)!;
-  const km = haversineKm(SKARDU, KHAPLU) * 1.7;
+  assert.equal(roadMinutes(MHS, PAI, false), null);
+  const r = roadMinutes(MHS, PAI, true)!;
+  const km = haversineKm(MHS, PAI) * 1.7;
   assert.ok(Math.abs(r - (km / 30) * 60) < 1e-6);
 });
 
@@ -168,15 +172,14 @@ test('engine: diversion preempts a lower-priority mission for a critical emergen
   const e = new LogisticsEngine(w);
   const events: EngineEvent[] = [];
   e.subscribe((ev) => events.push(ev));
-  // occupy both Skardu drones with low-priority predictive work
-  e.triggerEmergency({ hospitalId: 'hushe_clinic', item: 'insulin', units: 2, severity: 1, note: 'low' });
+  // occupy both Mae Hong Son drones with low-priority work at nearby Khun Yuam
+  // (Chiang Mai drones cannot reach these northern targets within battery reserve)
+  e.triggerEmergency({ hospitalId: 'khun_yuam_hospital', item: 'morphine', units: 2, severity: 1, note: 'low' });
   e.tick(1);
-  // now a critical emergency at khaplu; force all drones busy by dispatching more
-  e.triggerEmergency({ hospitalId: 'shigar_clinic', item: 'morphine', units: 2, severity: 1, note: 'low2' });
+  e.triggerEmergency({ hospitalId: 'khun_yuam_hospital', item: 'iv_fluids', units: 2, severity: 1, note: 'low2' });
   e.tick(1);
-  e.triggerEmergency({ hospitalId: 'dassu_clinic', item: 'iv_fluids', units: 2, severity: 1, note: 'low3' });
-  e.tick(1);
-  e.triggerEmergency({ hospitalId: 'khaplu_clinic', item: 'blood_o_neg', units: 6, severity: 5, note: 'critical' });
+  // critical emergency at Mae La Noi — only reachable from Mae Hong Son, all its drones busy
+  e.triggerEmergency({ hospitalId: 'mae_la_noi_hospital', item: 'blood_o_neg', units: 6, severity: 5, note: 'critical' });
   e.runFor(3);
   const diverted = events.find((x) => x.type === 'mission_diverted');
   assert.ok(diverted, 'expected a diversion event once drones were busy');

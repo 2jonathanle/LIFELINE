@@ -1,7 +1,13 @@
-// Seed world for the demo: a mountainous remote region (Karakoram-style,
-// Gilgit-Baltistan coordinates) with two drone distribution centres and five
-// facilities. ALL DATA IS SIMULATED.
+// ============================================================================
+// LIFELINE demo world — THAILAND, Mae Hong Son Province pilot region.
+//
+// Facility names/coordinates: REAL, verified via OpenStreetMap Nominatim
+// (retrieved 2025-11-28, © OpenStreetMap contributors, ODbL) — see provenance.
+// Hubs are HYPOTHETICAL (labelled). Inventories, drones, weather, emergencies
+// and road status are SIMULATED.
+// ============================================================================
 import type {
+  DataSourceMetadata,
   Drone,
   Hospital,
   Hub,
@@ -9,6 +15,21 @@ import type {
   StockLevel,
   WorldState,
 } from './types.ts';
+
+const OSM_PROVENANCE: DataSourceMetadata = {
+  source: 'OpenStreetMap Nominatim — healthcare facilities, Mae Hong Son Province, Thailand',
+  sourceUrl: 'https://nominatim.openstreetmap.org',
+  retrievedAt: '2025-11-28',
+  status: 'cached',
+  isSimulated: false,
+  note: 'Real facility names and coordinates (© OpenStreetMap contributors, ODbL), bundled locally so Demo Mode works offline.',
+};
+
+const SIM_PROVENANCE: DataSourceMetadata = {
+  source: 'Simulated hackathon data — inventories, drones, weather, emergencies, road status',
+  status: 'simulated',
+  isSimulated: true,
+};
 
 function stock(units: number, consumptionPerHour: number, reorderPoint: number): StockLevel {
   return { units, consumptionPerHour, reorderPoint };
@@ -30,32 +51,16 @@ function inv(
   return out;
 }
 
+// Real healthcare facilities in Mae Hong Son (OSM-verified coordinates).
 const hospitals: Hospital[] = [
   {
-    id: 'skardu_hospital',
-    name: 'Skardu District Hospital',
-    coordinates: [75.6333, 35.2972],
+    id: 'pai_hospital',
+    name: 'Pai Hospital',
+    coordinates: [98.4377, 19.3615],
     kind: 'hospital',
     roadAccess: true,
     urgency: 0,
-    inventory: inv({
-      blood_o_neg: [8, 0.6, 6],
-      blood_o_pos: [14, 0.8, 8],
-      antivenom: [10, 0.3, 6],
-      insulin: [20, 0.5, 10],
-      oxytocin: [12, 0.2, 6],
-      iv_fluids: [30, 1.2, 15],
-      tourniquet: [18, 0.2, 8],
-      morphine: [25, 0.3, 10],
-    }),
-  },
-  {
-    id: 'khaplu_clinic',
-    name: 'Khaplu Rural Clinic',
-    coordinates: [76.2, 35.9167],
-    kind: 'clinic',
-    roadAccess: true,
-    urgency: 0,
+    provenance: OSM_PROVENANCE,
     inventory: inv({
       blood_o_neg: [1.0, 0.05, 3],
       blood_o_pos: [4, 0.1, 4],
@@ -68,12 +73,13 @@ const hospitals: Hospital[] = [
     }),
   },
   {
-    id: 'shigar_clinic',
-    name: 'Shigar Valley Clinic',
-    coordinates: [76.0833, 35.425],
-    kind: 'clinic',
+    id: 'khun_yuam_hospital',
+    name: 'Khun Yuam Hospital',
+    coordinates: [97.9363, 18.8306],
+    kind: 'hospital',
     roadAccess: true,
     urgency: 0,
+    provenance: OSM_PROVENANCE,
     inventory: inv({
       blood_o_neg: [2, 0.04, 2],
       blood_o_pos: [5, 0.08, 3],
@@ -86,13 +92,14 @@ const hospitals: Hospital[] = [
     }),
   },
   {
-    id: 'hushe_clinic',
-    name: 'Hushe Clinic',
-    coordinates: [76.3667, 35.9333],
-    kind: 'clinic',
+    id: 'mae_la_noi_hospital',
+    name: 'Mae La Noi Hospital',
+    coordinates: [97.9430, 18.3799],
+    kind: 'hospital',
     roadAccess: true,
     urgency: 0,
-    // insulin running low: 2 units / 0.4 per hour = 5h left -> predictive trigger
+    provenance: OSM_PROVENANCE,
+    // insulin low: 2 units / 0.4 per hour = 5h -> predictive dispatch demo
     inventory: inv({
       blood_o_neg: [0.5, 0.04, 2],
       blood_o_pos: [3, 0.07, 3],
@@ -105,12 +112,13 @@ const hospitals: Hospital[] = [
     }),
   },
   {
-    id: 'dassu_clinic',
-    name: 'Dassu Emergency Post',
-    coordinates: [76.5833, 35.7],
-    kind: 'clinic',
+    id: 'mae_sariang_hospital',
+    name: 'Mae Sariang Hospital',
+    coordinates: [97.9412, 18.1628],
+    kind: 'hospital',
     roadAccess: true,
     urgency: 0,
+    provenance: OSM_PROVENANCE,
     inventory: inv({
       blood_o_neg: [2, 0.05, 2],
       blood_o_pos: [4, 0.08, 3],
@@ -122,13 +130,60 @@ const hospitals: Hospital[] = [
       morphine: [9, 0.05, 3],
     }),
   },
+  {
+    id: 'sop_moei_hospital',
+    name: 'Sop Moei Hospital',
+    coordinates: [97.9314, 17.9642],
+    kind: 'hospital',
+    roadAccess: true,
+    urgency: 0,
+    provenance: OSM_PROVENANCE,
+    inventory: inv({
+      blood_o_neg: [2, 0.04, 2],
+      blood_o_pos: [4, 0.07, 3],
+      antivenom: [2, 0.05, 2],
+      insulin: [6, 0.09, 4],
+      oxytocin: [3, 0.04, 2],
+      iv_fluids: [8, 0.28, 5],
+      tourniquet: [4, 0.04, 2],
+      morphine: [8, 0.05, 3],
+    }),
+  },
+  {
+    id: 'tha_song_yang_hospital',
+    name: 'Tha Song Yang Hospital',
+    coordinates: [98.2261, 17.2299],
+    kind: 'hospital',
+    roadAccess: true,
+    urgency: 0,
+    provenance: OSM_PROVENANCE,
+    inventory: inv({
+      blood_o_neg: [1, 0.04, 2],
+      blood_o_pos: [3, 0.06, 3],
+      antivenom: [2, 0.05, 2],
+      insulin: [5, 0.09, 3],
+      oxytocin: [3, 0.04, 2],
+      iv_fluids: [7, 0.25, 4],
+      tourniquet: [4, 0.04, 2],
+      morphine: [7, 0.05, 3],
+    }),
+  },
 ];
+
+// Hypothetical distribution hubs (simulated — not real facilities).
+const HUB_PROVENANCE: DataSourceMetadata = {
+  source: 'Hypothetical distribution hubs (simulated locations in real towns)',
+  status: 'simulated',
+  isSimulated: true,
+};
 
 const hubs: Hub[] = [
   {
-    id: 'hub_skardu',
-    name: 'Skardu Distribution Centre',
-    coordinates: [75.6333, 35.2972],
+    id: 'hub_maehongson',
+    name: 'Mae Hong Son Town Hub (hypothetical)',
+    coordinates: [97.9667, 19.3015], // Mae Hong Son town, OSM-verified
+    hypothetical: true,
+    provenance: HUB_PROVENANCE,
     inventory: inv({
       blood_o_neg: [40, 0, 0],
       blood_o_pos: [60, 0, 0],
@@ -141,9 +196,11 @@ const hubs: Hub[] = [
     }),
   },
   {
-    id: 'hub_gilgit',
-    name: 'Gilgit Distribution Centre',
-    coordinates: [74.3167, 35.9167],
+    id: 'hub_chiangmai',
+    name: 'Chiang Mai Hub (hypothetical)',
+    coordinates: [98.9859, 18.7883], // Chiang Mai city, OSM-verified
+    hypothetical: true,
+    provenance: HUB_PROVENANCE,
     inventory: inv({
       blood_o_neg: [25, 0, 0],
       blood_o_pos: [40, 0, 0],
@@ -157,32 +214,34 @@ const hubs: Hub[] = [
   },
 ];
 
-// Lifeline X1: range 220 km, payload 5 kg, cruise 100 km/h (simulated specs).
+// Simulated fleet — Lifeline X1: range 220 km, payload 5 kg, cruise 100 km/h.
 const drones: Drone[] = [
-  { id: 'drone_1', name: 'Lifeline-1', homeHubId: 'hub_skardu', coordinates: [75.6333, 35.2972], battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle', currentMissionId: null },
-  { id: 'drone_2', name: 'Lifeline-2', homeHubId: 'hub_skardu', coordinates: [75.6333, 35.2972], battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle', currentMissionId: null },
-  { id: 'drone_3', name: 'Lifeline-3', homeHubId: 'hub_gilgit', coordinates: [74.3167, 35.9167], battery: 92, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle', currentMissionId: null },
-  { id: 'drone_4', name: 'Lifeline-4', homeHubId: 'hub_gilgit', coordinates: [74.3167, 35.9167], battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle', currentMissionId: null },
+  { id: 'drone_1', name: 'Lifeline-1', homeHubId: 'hub_maehongson', coordinates: [97.9667, 19.3015], battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle', currentMissionId: null },
+  { id: 'drone_2', name: 'Lifeline-2', homeHubId: 'hub_maehongson', coordinates: [97.9667, 19.3015], battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle', currentMissionId: null },
+  { id: 'drone_3', name: 'Lifeline-3', homeHubId: 'hub_chiangmai', coordinates: [98.9859, 18.7883], battery: 92, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle', currentMissionId: null },
+  { id: 'drone_4', name: 'Lifeline-4', homeHubId: 'hub_chiangmai', coordinates: [98.9859, 18.7883], battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle', currentMissionId: null },
 ];
 
-export function createInitialWorld(): WorldState {
+export function thailandDemoWorld(): WorldState {
   return {
     timeMin: 0,
+    mode: 'demo',
+    dataSources: [OSM_PROVENANCE, SIM_PROVENANCE],
     hospitals: structuredClone(hospitals),
     hubs: structuredClone(hubs),
     drones: structuredClone(drones),
     missions: [],
     weather: {
-      windKmh: 14,
-      windFromDeg: 315,
+      windKmh: 12,
+      windFromDeg: 250,
       storms: [
         {
-          // sits almost exactly on the direct Skardu -> Khaplu line; the demo activates it mid-flight
-          id: 'storm_karakoram',
-          label: 'Karakoram storm cell',
-          center: [75.93, 35.63],
-          radiusKm: 16,
-          windKmh: 60,
+          // sits on the direct Mae Hong Son -> Pai route; the demo activates it mid-flight
+          id: 'storm_pai_corridor',
+          label: 'Pai corridor storm cell',
+          center: [98.2, 19.331],
+          radiusKm: 14,
+          windKmh: 55,
           active: false,
         },
       ],
@@ -190,4 +249,9 @@ export function createInitialWorld(): WorldState {
     explanations: [],
     stats: { missionsDispatched: 0, deliveriesCompleted: 0, predictiveDispatches: 0, totalTimeSavedMin: 0 },
   };
+}
+
+/** Backwards-compatible alias — the operating country is always Thailand. */
+export function createInitialWorld(): WorldState {
+  return thailandDemoWorld();
 }

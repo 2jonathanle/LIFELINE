@@ -16,7 +16,7 @@ async function boot(): Promise<Ctx> {
   const server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { base, close: () => new Promise((r) => server.close(() => r())) };
+  return { base, close: () => new Promise<void>((r) => server.close(() => r())) };
 }
 
 async function getJson(base: string, path: string) {
@@ -42,7 +42,7 @@ test('api: health, state shape, and collection endpoints', async () => {
     assert.equal(health.service, 'lifeline-backend');
 
     const state = await getJson(base, '/api/state');
-    assert.equal(state.hospitals.length, 5);
+    assert.equal(state.hospitals.length, 6);
     assert.equal(state.hubs.length, 2);
     assert.equal(state.drones.length, 4);
     assert.ok(Array.isArray(state.events));
@@ -50,12 +50,12 @@ test('api: health, state shape, and collection endpoints', async () => {
     assert.ok(Array.isArray(state.explanations));
     assert.equal(typeof state.stats.deliveriesCompleted, 'number');
 
-    assert.equal((await getJson(base, '/api/facilities')).facilities.length, 5);
+    assert.equal((await getJson(base, '/api/facilities')).facilities.length, 6);
     assert.equal((await getJson(base, '/api/drones')).drones.length, 4);
     assert.ok(Array.isArray((await getJson(base, '/api/missions')).missions));
     assert.ok(Array.isArray((await getJson(base, '/api/events')).events));
 
-    // predictions come from inventory math: Hushe insulin 2 units / 0.4 per h = 5h
+    // predictions come from inventory math: Mae La Noi insulin 2 units / 0.4 per h = 5h
     const preds = (await getJson(base, '/api/predictions')).predictions;
     const insulin = preds.find((p: { item: string }) => p.item === 'insulin');
     assert.ok(insulin, 'expected an insulin prediction');
@@ -82,16 +82,16 @@ test('api: flood-blood scenario dispatches a real mission; tick moves drone prog
     await postJson(base, '/api/simulation/reset');
 
     const before = await getJson(base, '/api/state');
-    const khapluBefore = before.hospitals.find((h: { id: string }) => h.id === 'khaplu_clinic');
-    const bloodBefore = khapluBefore.inventory.blood_o_neg.units;
+    const paiBefore = before.hospitals.find((h: { id: string }) => h.id === 'pai_hospital');
+    const bloodBefore = paiBefore.inventory.blood_o_neg.units;
 
     await postJson(base, '/api/scenarios/flood-blood');
     let state = await getJson(base, '/api/state');
     const emergency = state.missions.find((m: { kind: string }) => m.kind === 'emergency');
     assert.ok(emergency, 'emergency mission created by scenario');
     assert.equal(emergency.status, 'active');
-    const khaplu = state.hospitals.find((h: { id: string }) => h.id === 'khaplu_clinic');
-    assert.equal(khaplu.roadAccess, false, 'flood cut the road');
+    const pai = state.hospitals.find((h: { id: string }) => h.id === 'pai_hospital');
+    assert.equal(pai.roadAccess, false, 'flood cut the road');
     const drone = state.drones.find((d: { id: string }) => d.id === emergency.droneId);
     assert.equal(drone.status, 'outbound');
     // hub stock reserved at dispatch
@@ -122,8 +122,8 @@ test('api: flood-blood scenario dispatches a real mission; tick moves drone prog
         state.missions.find((m: { id: string }) => m.id === emergency.id)?.status === 'delivered';
     }
     assert.ok(delivered, 'mission delivered');
-    const khapluAfter = state.hospitals.find((h: { id: string }) => h.id === 'khaplu_clinic');
-    assert.ok(khapluAfter.inventory.blood_o_neg.units > bloodBefore, 'facility inventory increased');
+    const paiAfter = state.hospitals.find((h: { id: string }) => h.id === 'pai_hospital');
+    assert.ok(paiAfter.inventory.blood_o_neg.units > bloodBefore, 'facility inventory increased');
     assert.ok(state.stats.missionsDispatched >= 1);
     const evs = (await getJson(base, '/api/events')).events;
     assert.ok(evs.some((e: { type: string }) => e.type === 'delivered'));

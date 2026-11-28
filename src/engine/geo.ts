@@ -115,6 +115,8 @@ export function segmentIntersectsCircle(
 export function pathHitsStorm(path: LngLat[], storm: StormCell): boolean {
   if (!storm.active) return false;
   for (let i = 0; i < path.length - 1; i++) {
+    // a segment starting inside the cell is an exit leg, not an intrusion
+    if (haversineKm(path[i], storm.center) <= storm.radiusKm) continue;
     if (segmentIntersectsCircle(path[i], path[i + 1], storm.center, storm.radiusKm)) return true;
   }
   return false;
@@ -127,11 +129,20 @@ export function pathHitsStorm(path: LngLat[], storm: StormCell): boolean {
 export function planRoute(from: LngLat, to: LngLat, storms: StormCell[], marginKm = 4): LngLat[] {
   const active = storms.filter((s) => s.active);
   const path: LngLat[] = [from, to];
+  // if we start inside a storm, first exit it along the radial direction
+  for (const st of active) {
+    if (haversineKm(from, st.center) < st.radiusKm + marginKm) {
+      path.splice(1, 0, destinationPoint(st.center, bearingDeg(st.center, from), st.radiusKm + marginKm));
+      break;
+    }
+  }
   for (let iter = 0; iter < 8; iter++) {
     let blocker: StormCell | null = null;
     let segIndex = -1;
     for (const st of active) {
       for (let i = 0; i < path.length - 1; i++) {
+        // a segment that starts inside the cell is the exit leg — not a blocker
+        if (haversineKm(path[i], st.center) <= st.radiusKm) continue;
         if (segmentIntersectsCircle(path[i], path[i + 1], st.center, st.radiusKm + marginKm)) {
           blocker = st;
           segIndex = i;

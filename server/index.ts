@@ -1,14 +1,19 @@
 // ============================================================================
 // LIFELINE backend — Express server owning the AUTHORITATIVE simulation state.
-// The frontend polls /api/* and never runs the engine itself.
+// Two operating modes over the SAME engine: "demo" (local Thailand dataset) and
+// "real-world" (live Thai public datasets where accessible). Always Thailand.
 // Run: npm run server   (default port 4000, override with PORT=...)
 // ============================================================================
 import express from 'express';
 import cors from 'cors';
 import { LogisticsEngine } from '../src/engine/index.ts';
-import type { ItemId } from '../src/shared/types.ts';
+import type { ItemId, OperatingMode, WorldState } from '../src/shared/types.ts';
+import { thailandDemoWorld } from '../src/shared/region.ts';
+import { loadRealWorldData } from './services/realWorld.ts';
+import { buildRealWorldWorld } from './worldBuilder.ts';
 
 const DEFAULT_SPEED = 5; // sim-minutes per real second
+const MODES: OperatingMode[] = ['demo', 'real-world'];
 
 export function createApp() {
   const app = express();
@@ -17,10 +22,16 @@ export function createApp() {
 
   // Authoritative state lives here, on the server.
   const box = {
-    engine: new LogisticsEngine(),
+    engine: new LogisticsEngine(thailandDemoWorld()),
+    mode: 'demo' as OperatingMode,
     speed: DEFAULT_SPEED, // 0 = paused (manual ticks only)
     timer: null as ReturnType<typeof setInterval> | null,
   };
+
+  function rebuildWorld(mode: OperatingMode, world?: WorldState): void {
+    box.mode = mode;
+    box.engine = new LogisticsEngine(world ?? thailandDemoWorld());
+  }
 
   const statePayload = () => ({
     ...box.engine.getState(),
@@ -30,7 +41,47 @@ export function createApp() {
 
   // ------------------------------------------------------------ meta
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'lifeline-backend', simTimeMin: box.engine.state.timeMin, speed: box.speed });
+    res.json({ ok: true, service: 'lifeline-backend', mode: box.mode, country: 'Thailand', simTimeMin: box.engine.state.timeMin, speed: box.speed });
+  });
+
+  // ------------------------------------------------------------ config / modes
+  app.get('/api/config/mode', (_req, res) => {
+    res.json({ mode: box.mode, country: 'Thailand', dataSources: box.engine.state.dataSources });
+  });
+
+  app.post('/api/config/mode', async (req, res) => {
+    const mode = req.body?.mode;
+    if (!MODES.includes(mode)) {
+      return res.status(400).json({ error: `mode must be one of ${MODES.join(', ')}` });
+    }
+    try {
+      if (mode === 'demo') {
+        rebuildWorld('demo', thailandDemoWorld());
+      } else {
+        const data = await loadRealWorldData();
+        rebuildWorld('real-world', buildRealWorldWorld(data));
+      }
+      return res.json({ ok: true, mode: box.mode, dataSources: box.engine.state.dataSources, state: statePayload() });
+    } catch (err) {
+      return res.status(500).json({ error: `failed to switch mode: ${String(err)}` });
+    }
+  });
+
+  app.get('/api/real-world/data-sources', (_req, res) => {
+    res.json({ mode: box.mode, dataSources: box.engine.state.dataSources });
+  });
+
+  /** Re-fetch external feeds (real-world mode); demo mode just reports its local sources. */
+  app.post('/api/data/refresh', async (_req, res) => {
+    try {
+      if (box.mode === 'real-world') {
+        const data = await loadRealWorldData();
+        rebuildWorld('real-world', buildRealWorldWorld(data));
+      }
+      res.json({ ok: true, mode: box.mode, dataSources: box.engine.state.dataSources });
+    } catch (err) {
+      res.status(500).json({ error: `refresh failed: ${String(err)}` });
+    }
   });
 
   // ------------------------------------------------------------ reads
@@ -42,24 +93,24 @@ export function createApp() {
   app.get('/api/events', (_req, res) => res.json({ events: box.engine.getEventLog() }));
   app.get('/api/predictions', (_req, res) => res.json({ predictions: box.engine.getPredictions() }));
 
-  // ------------------------------------------------------------ scenarios
-  /** Scenario A: flood cuts Khaplu's road + severity-5 O- blood emergency. */
+  // ------------------------------------------------------------ scenarios (Thailand, Mae Hong Son)
+  /** Scenario A: flood cuts Pai's road + severity-5 O- blood emergency at Pai Hospital. */
   app.post('/api/scenarios/flood-blood', (_req, res) => {
-    box.engine.triggerFlood({ hospitalId: 'khaplu_clinic', cause: 'Flash flooding cuts the valley road' });
+    box.engine.triggerFlood({ hospitalId: 'pai_hospital', cause: 'Flash flooding cuts the Pai valley road (Route 1095)' });
     box.engine.triggerEmergency({
-      hospitalId: 'khaplu_clinic',
+      hospitalId: 'pai_hospital',
       item: 'blood_o_neg',
       units: 6,
       severity: 5,
-      note: 'Mass-casualty incident at Khaplu Rural Clinic; 6 units O- blood required immediately',
+      note: 'Mass-casualty incident at Pai Hospital; 6 units O- blood required immediately',
     });
     box.engine.tick(0.01); // process the dispatch queue immediately
     res.json({ ok: true, state: statePayload() });
   });
 
-  /** Scenario B: activate the storm cell (forces reroutes of affected missions). */
+  /** Scenario B: activate the storm cell over the Pai corridor (reroutes active missions). */
   app.post('/api/scenarios/storm-cell', (_req, res) => {
-    box.engine.activateStorm('storm_karakoram');
+    box.engine.activateStorm('storm_pai_corridor');
     res.json({ ok: true, state: statePayload() });
   });
 
@@ -106,7 +157,7 @@ export function createApp() {
   });
 
   app.post('/api/simulation/reset', (_req, res) => {
-    box.engine = new LogisticsEngine();
+    rebuildWorld(box.mode, box.mode === 'demo' ? thailandDemoWorld() : undefined);
     box.speed = DEFAULT_SPEED;
     res.json({ ok: true, state: statePayload() });
   });
@@ -140,6 +191,6 @@ if (isMain) {
   const { app, start } = createApp();
   start();
   app.listen(port, () => {
-    console.log(`LIFELINE backend listening on http://localhost:${port} (sim speed ${DEFAULT_SPEED}x, POST /api/simulation/speed to change)`);
+    console.log(`LIFELINE backend (Thailand / Mae Hong Son) listening on http://localhost:${port} — mode: demo, speed ${DEFAULT_SPEED}x`);
   });
 }

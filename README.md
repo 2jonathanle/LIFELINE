@@ -1,4 +1,4 @@
-# LIFELINE — intelligent medical logistics network (simulated)
+# LIFELINE — intelligent medical logistics network (Thailand)
 
 What if your chances of surviving a medical emergency depended entirely on your
 postcode? LIFELINE is an intelligent aerial logistics network that **anticipates**
@@ -6,9 +6,19 @@ medical shortages and autonomously coordinates emergency supply deliveries to
 isolated communities — a Palantir-style command centre for a simulated fleet of
 medical delivery drones.
 
-> All aircraft, inventories, weather constraints and delivery times are
-> **simulated**. Real deployment would require validated flight planning and
-> aviation approvals.
+**Operating country: Thailand** — pilot region Mae Hong Son Province. Facility
+names/coordinates are real (OpenStreetMap-verified); hubs are hypothetical;
+inventories, drones, weather and emergencies are **simulated** and labelled as such.
+Real deployment would require validated flight planning and aviation approvals.
+
+## Two operating modes (same engine, different data)
+
+- **DEMO** (default): local Thailand dataset, works offline, deterministic.
+- **REAL-WORLD DATA**: live Thai public feeds where accessible — OSM facilities
+  (no key), TMD weather / GISTDA floods / MOPH registry (need API keys, see
+  `docs/API.md`). Unavailable feeds are shown honestly with status
+  `live/cached/stale/unavailable`; simulated layers are labelled `simulated`.
+  Switch in the UI header or `POST /api/config/mode {"mode":"real-world"}`.
 
 ## Run it
 
@@ -29,8 +39,8 @@ full API contract.
 ## Demo script (UI)
 
 1. Watch the network run autonomously — the predictive layer dispatches insulin
-   to Hushe Clinic before anyone calls (see the event feed / AI analyst panel).
-2. Press **🚨 Flood + blood emergency @ Khaplu** — road access is cut, a
+   to Mae La Noi Hospital before anyone calls (see the event feed / AI analyst panel).
+2. Press **🚨 Flood + blood emergency @ Pai Hospital** — road access is cut, a
    severity-5 O− blood request hits, and the engine selects a drone, checks
    payload/range/battery-with-reserve, and dispatches.
 3. Press **⛈ Activate storm cell** mid-flight — the drone reroutes around the

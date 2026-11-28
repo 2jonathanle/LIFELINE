@@ -87,19 +87,41 @@ export default function SidePanel({ state, events, engine, speed, setSpeed, onRe
         <div className="mt-2 grid grid-cols-2 gap-1">
           <button
             onClick={() => {
-              engine.triggerFlood({ hospitalId: 'khaplu_clinic', cause: 'Flash flooding cuts the valley road' });
-              engine.triggerEmergency({ hospitalId: 'khaplu_clinic', item: 'blood_o_neg', units: 6, severity: 5, note: 'Mass-casualty incident at Khaplu — 6 units O− blood' });
+              engine.triggerFlood({ hospitalId: 'pai_hospital', cause: 'Flash flooding cuts the Pai valley road (Route 1095)' });
+              engine.triggerEmergency({ hospitalId: 'pai_hospital', item: 'blood_o_neg', units: 6, severity: 5, note: 'Mass-casualty incident at Pai Hospital — 6 units O− blood' });
             }}
             className="rounded bg-red-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-red-700"
           >
-            🚨 Flood + blood emergency @ Khaplu
+            🚨 Flood + blood emergency @ Pai Hospital
           </button>
           <button
-            onClick={() => engine.activateStorm('storm_karakoram')}
+            onClick={() => engine.activateStorm('storm_pai_corridor')}
             className="rounded bg-amber-500 px-2 py-1.5 text-xs font-bold text-white hover:bg-amber-600"
           >
             ⛈ Activate storm cell
           </button>
+        </div>
+        <div className="mt-2 flex items-center gap-1">
+          <span className="text-[10px] font-bold uppercase text-slate-500">Mode:</span>
+          {(['demo', 'real-world'] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => void engine.setMode(m)}
+              className={`rounded px-2 py-1 text-[11px] font-bold ${state.mode === m ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}`}
+            >
+              {m === 'demo' ? 'DEMO (Thailand sim)' : 'REAL-WORLD DATA'}
+            </button>
+          ))}
+        </div>
+        <div className="mt-1 space-y-0.5">
+          {state.dataSources.map((d, i) => (
+            <div key={i} className="flex items-center justify-between gap-1 text-[10px] text-slate-500">
+              <span className="truncate" title={d.source}>{d.source.split('—')[0].trim()}</span>
+              <span className={`shrink-0 rounded px-1 font-bold ${d.status === 'live' ? 'bg-emerald-100 text-emerald-700' : d.status === 'cached' || d.status === 'stale' ? 'bg-blue-100 text-blue-700' : d.status === 'simulated' ? 'bg-slate-200 text-slate-600' : 'bg-red-100 text-red-700'}`}>
+                {d.status.toUpperCase()}{d.isSimulated ? '·SIM' : ''}
+              </span>
+            </div>
+          ))}
         </div>
         <div className="mt-2 grid grid-cols-4 gap-1 text-center font-mono text-[11px]">
           <div className="rounded bg-slate-100 p-1"><div className="font-bold">{state.stats.missionsDispatched}</div><div className="text-slate-500">dispatched</div></div>

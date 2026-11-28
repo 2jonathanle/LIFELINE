@@ -46,6 +46,8 @@ export interface Hospital {
   urgency: number;
   /** false => road cut off (flood/landslide); road ETA becomes unavailable */
   roadAccess: boolean;
+  /** where this facility record came from (real dataset vs illustrative) */
+  provenance?: DataSourceMetadata;
 }
 
 /** Drone distribution centre. */
@@ -55,6 +57,9 @@ export interface Hub {
   coordinates: LngLat;
   /** stock available for dispatch (not consumed locally) */
   inventory: Record<ItemId, StockLevel>;
+  /** true for hypothetical hubs (not a real facility) */
+  hypothetical?: boolean;
+  provenance?: DataSourceMetadata;
 }
 
 export type DroneStatus = 'idle' | 'charging' | 'outbound' | 'returning';
@@ -122,8 +127,24 @@ export interface NetworkStats {
   totalTimeSavedMin: number; // vs road transport, where road exists
 }
 
+/** Operating mode — same engines, different data inputs. Always Thailand. */
+export type OperatingMode = 'demo' | 'real-world';
+
+/** Provenance/freshness for every dataset layer. */
+export interface DataSourceMetadata {
+  source: string;
+  sourceUrl?: string;
+  retrievedAt?: string;
+  observedAt?: string;
+  status: 'live' | 'cached' | 'stale' | 'simulated' | 'unavailable';
+  isSimulated: boolean;
+  note?: string;
+}
+
 export interface WorldState {
   timeMin: number; // simulated minutes since network start
+  mode: OperatingMode;
+  dataSources: DataSourceMetadata[];
   hospitals: Hospital[];
   hubs: Hub[];
   drones: Drone[];

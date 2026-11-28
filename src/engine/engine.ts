@@ -38,6 +38,8 @@ interface Nav {
   loadKg: number;
   /** payload carried back to the hub after an aborted/diverted mission */
   returnSupplies: SupplyMap | null;
+  /** storms already replanned around on this leg — avoids reroute spam */
+  handledStorms: Set<string>;
 }
 
 export interface Prediction {
@@ -152,7 +154,8 @@ export class LogisticsEngine {
 
   // ------------------------------------------------------------- internals
   private emit(e: EngineEvent): void {
-    this.eventLog.push(e);
+    // snapshot: events must not mutate when the mission they reference advances
+    this.eventLog.push(structuredClone(e));
     if (this.eventLog.length > 200) this.eventLog.shift();
     for (const fn of this.listeners) fn(e);
   }
@@ -232,8 +235,14 @@ export class LogisticsEngine {
 
       // weather reroute: if the remaining path enters an active storm, re-plan
       const remaining: LngLat[] = [here.point, ...nav.path.slice(here.legIndex + 1)];
-      const storm = this.state.weather.storms.find((s) => pathHitsStorm(remaining, s));
+      const storm = this.state.weather.storms.find(
+        (s) =>
+          s.active &&
+          !nav.handledStorms.has(s.id) &&
+          (pathHitsStorm(remaining, s) || haversineKm(here.point, s.center) <= s.radiusKm),
+      );
       if (storm) {
+        nav.handledStorms.add(storm.id);
         nav.path = planRoute(here.point, nav.dest, this.state.weather.storms);
         nav.distKm = 0;
         const mission = this.state.missions.find((m) => m.id === drone.currentMissionId);
@@ -407,6 +416,7 @@ export class LogisticsEngine {
       delivering: true,
       loadKg: supplyWeightKg(req.supplies),
       returnSupplies: null,
+      handledStorms: new Set(),
     });
     this.state.missions.push(mission);
     this.state.stats.missionsDispatched += 1;
