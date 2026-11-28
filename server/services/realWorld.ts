@@ -12,6 +12,11 @@ import { fetchMophHospitals } from '../integrations/moph.ts';
 import type { FloodArea } from './floodAreas.ts';
 import type { WeatherWarning } from '../../src/shared/types.ts';
 
+interface GistdaCache {
+  floodAreas: FloodArea[];
+  closures: FloodArea[];
+}
+
 const CACHE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'cache');
 const STALE_MS = 6 * 3600 * 1000; // 6h
 
@@ -20,6 +25,7 @@ export interface RealWorldData {
   weather: Awaited<ReturnType<typeof fetchTmdWeather>>['weather'];
   warnings: WeatherWarning[];
   floodAreas: FloodArea[];
+  closures: FloodArea[];
   mophHospitals: unknown[];
   dataSources: DataSourceMetadata[];
 }
@@ -45,10 +51,11 @@ async function writeCache(name: string, data: unknown, retrievedAt: string): Pro
 async function withCache<T>(
   name: string,
   fetcher: () => Promise<{ data: T; meta: DataSourceMetadata }>,
+  isEmpty: (d: T) => boolean = (d) => Array.isArray(d) && d.length === 0,
 ): Promise<{ data: T | null; meta: DataSourceMetadata }> {
   try {
     const { data, meta } = await fetcher();
-    if (data !== null && (Array.isArray(data) ? data.length > 0 : true)) {
+    if (data !== null && !isEmpty(data)) {
       await writeCache(name, data, meta.retrievedAt ?? new Date().toISOString());
       return { data, meta: { ...meta, status: 'live' } };
     }
@@ -84,10 +91,14 @@ export async function loadRealWorldData(): Promise<RealWorldData> {
       const r = await fetchTmdWarnings();
       return { data: r.warnings, meta: r.meta };
     }),
-    withCache('gistda-flood.json', async () => {
-      const r = await fetchGistdaFloods();
-      return { data: r.floodAreas, meta: r.meta };
-    }),
+    withCache<GistdaCache>(
+      'gistda-flood.json',
+      async () => {
+        const r = await fetchGistdaFloods();
+        return { data: { floodAreas: r.floodAreas, closures: r.closures }, meta: r.meta };
+      },
+      (d) => d.floodAreas.length === 0 && d.closures.length === 0,
+    ),
     withCache('moph-hospitals.json', async () => {
       const r = await fetchMophHospitals();
       return { data: r.hospitals, meta: r.meta };
@@ -105,7 +116,8 @@ export async function loadRealWorldData(): Promise<RealWorldData> {
     facilities: osm.data ?? [],
     weather: tmd.data ?? null,
     warnings: tmdWarn.data ?? [],
-    floodAreas: gistda.data ?? [],
+    floodAreas: gistda.data?.floodAreas ?? [],
+    closures: gistda.data?.closures ?? [],
     mophHospitals: moph.data ?? [],
     dataSources: [osm.meta, tmd.meta, tmdWarn.meta, gistda.meta, moph.meta, simMeta],
   };

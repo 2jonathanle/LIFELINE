@@ -93,12 +93,22 @@ curl localhost:4000/api/real-world/data-sources          # per-feed live/cached/
 curl -X POST localhost:4000/api/simulation/reset        # reproducible reset
 ```
 
-## Environment variables (real-world mode)
+## Environment variables (real-world mode) — secrets stay OUT of the repo
+
+**Never commit API keys.** Put them in a local `.env` file (gitignored; see
+`.env.example`). The backend loads it via `node --env-file-if-exists=.env`, so
+`npm run server` picks it up automatically. If a key is ever pasted into chat or
+shared, rotate it at the provider — treat it as compromised.
+
+```bash
+cp .env.example .env   # then fill in values locally; .env is gitignored
+npm run server
+```
 
 | Var | Source | Without it |
 |---|---|---|
-| `TMD_CLIENT_ID` / `TMD_CLIENT_SECRET` | Thailand Meteorological Department OAuth (data.tmd.go.th, free registration) | weather feed `unavailable` |
 | `GISTDA_API_KEY` | GISTDA disaster open API (disaster.gistda.or.th) | flood feed `unavailable` |
+| `TMD_CLIENT_ID` / `TMD_CLIENT_SECRET` | Thailand Meteorological Department OAuth (data.tmd.go.th, free registration) | weather + warnings `unavailable` |
 | `MOPH_API_KEY` | MOPH open data / HCODE (opendata.moph.go.th) | facility registry `unavailable` (OSM used instead) |
 | `PORT` | backend port (default 4000) | — |
 | `FETCH_TIMEOUT_MS` | external fetch timeout | 15000 |

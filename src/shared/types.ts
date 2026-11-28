@@ -44,8 +44,17 @@ export interface Hospital {
   inventory: Record<ItemId, StockLevel>;
   /** 0..1, derived every tick from predicted stockouts */
   urgency: number;
-  /** false => road cut off (flood/landslide); road ETA becomes unavailable */
+  /**
+   * false ONLY on confirmed inaccessibility (authoritative closure evidence).
+   * A facility merely inside a flood polygon keeps roadAccess=true but is
+   * flagged floodExposed, and roads intersecting flood polygons are marked
+   * potentially-affected — not closed.
+   */
   roadAccess: boolean;
+  /** facility point inside a real flood polygon (exposure, not closure) */
+  floodExposed?: boolean;
+  /** per-hub road impact classification with evidence */
+  roadStatusByHub?: Record<string, RoadImpact>;
   province?: string;
   /**
    * Real road minutes from each hub (OSRM routing over the real road network),
@@ -111,6 +120,15 @@ export interface StormCell {
   radiusKm: number;
   windKmh: number;
   active: boolean;
+}
+
+/** Road impact classification with preserved evidence. */
+export interface RoadImpact {
+  status: 'clear' | 'potentially-affected' | 'confirmed-closed' | 'unknown';
+  /** geographic + provenance evidence for the classification */
+  evidence: string[];
+  source?: string;
+  retrievedAt?: string;
 }
 
 /** Official weather warning (e.g. TMD) — can hold missions in the affected province. */

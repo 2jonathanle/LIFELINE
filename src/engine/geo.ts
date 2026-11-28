@@ -147,6 +147,44 @@ export function pointInPolygon(point: LngLat, polygon: [number, number][][]): bo
   return true;
 }
 
+/** Segment-segment intersection (2D cross products). */
+export function segmentsIntersect(
+  p1: LngLat, p2: LngLat, p3: LngLat, p4: LngLat,
+): boolean {
+  const d = (a: LngLat, b: LngLat, c: LngLat) =>
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const d1 = d(p3, p4, p1);
+  const d2 = d(p3, p4, p2);
+  const d3 = d(p1, p2, p3);
+  const d4 = d(p1, p2, p4);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+/** Does segment a->b cross the polygon boundary or lie inside it? */
+export function segmentIntersectsPolygon(a: LngLat, b: LngLat, polygon: [number, number][][]): boolean {
+  const outer = polygon[0];
+  if (!outer) return false;
+  if (pointInRing(a, outer) || pointInRing(b, outer)) return true;
+  for (let i = 0; i < outer.length - 1; i++) {
+    if (segmentsIntersect(a, b, outer[i], outer[i + 1])) return true;
+  }
+  return false;
+}
+
+/** Length (km) of the parts of a polyline inside any of the given polygons. */
+export function polylineIntersectionKm(
+  path: LngLat[],
+  polygon: [number, number][][],
+): number {
+  let km = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    if (segmentIntersectsPolygon(path[i], path[i + 1], polygon)) {
+      km += haversineKm(path[i], path[i + 1]);
+    }
+  }
+  return km;
+}
+
 /**
  * Plan a route from -> to that avoids every active storm (with margin).
  * Greedy perpendicular detour around the blocking cell, re-checked each pass.

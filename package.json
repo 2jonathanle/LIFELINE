@@ -6,7 +6,7 @@
   "description": "LIFELINE — intelligent medical logistics network (simulated). Person 2 owns src/engine + src/shared; Person 1 owns the map UI in src/app.",
   "scripts": {
     "dev": "vite",
-    "server": "node server/index.ts",
+    "server": "node --env-file-if-exists=.env server/index.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "sim": "node src/demo/run.ts",

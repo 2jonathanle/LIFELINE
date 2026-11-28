@@ -38,12 +38,16 @@ test('real-world world builder: flood area cuts roadAccess, warnings carried, ro
     weather: null,
     warnings: [{ source: 'TMD warning', province: 'Mae Hong Son', severity: 'high', text: 'severe storm', isSimulated: false }],
     floodAreas: [{ label: 'flood', polygon: [[[98.0, 19.0], [99.0, 19.0], [99.0, 20.0], [98.0, 19.0]]] }],
+    closures: [],
     mophHospitals: [],
     dataSources: [{ source: 'OpenStreetMap via Overpass API — test', status: 'live', isSimulated: false }],
   });
   assert.equal(world.mode, 'real-world');
   const pai = world.hospitals.find((h) => h.name === 'Pai Hospital')!;
-  assert.equal(pai.roadAccess, false, 'facility inside real flood polygon loses road access');
+  // inside a flood polygon = EXPOSED, but roadAccess stays true without a confirmed closure
+  assert.equal(pai.floodExposed, true, 'facility inside flood polygon is flagged exposed');
+  assert.equal(pai.roadAccess, true, 'no confirmed closure -> road access preserved');
+  assert.ok(pai.roadStatusByHub && Object.keys(pai.roadStatusByHub).length === 2, 'per-hub road impact classified');
   assert.equal(pai.province, 'Mae Hong Son');
   assert.equal(world.weather.warnings.length, 1);
   assert.ok(['osrm-live', 'haversine-estimate'].includes(pai.roadEstimateSource ?? ''));

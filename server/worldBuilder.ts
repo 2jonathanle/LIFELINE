@@ -6,7 +6,7 @@ import type { Hospital, ItemId, StockLevel, WorldState } from '../src/shared/typ
 import { thailandDemoWorld } from '../src/shared/region.ts';
 import type { RealWorldData } from './services/realWorld.ts';
 import type { OsmFacility } from './integrations/osm.ts';
-import { pointInFloodArea } from './services/floodAreas.ts';
+import { analyzeFacility } from './services/roadImpact.ts';
 import { buildRoadTable } from './services/roadRouting.ts';
 
 // Thailand bounding box for coordinate validation (lng, lat)
@@ -73,10 +73,17 @@ export async function buildRealWorldWorld(data: RealWorldData): Promise<WorldSta
     facilities.push(...base.hospitals.slice(0, 3));
   }
 
-  // REAL flood areas -> cut road access for facilities inside them
+  // REAL flood analysis: facility exposure + per-hub road impact vs real OSM
+  // road geometries. roadAccess=false ONLY on confirmed (authoritative) closure.
+  const gistdaMeta = data.dataSources.find((d) => d.source.includes('GISTDA'));
+  const floodOpts = {
+    source: gistdaMeta?.source ?? 'GISTDA flood data',
+    retrievedAt: gistdaMeta?.retrievedAt,
+    fetchTimeoutMs: Number(process.env.FETCH_TIMEOUT_MS ?? 8000),
+  };
   for (const h of facilities) {
-    const hit = data.floodAreas.find((a) => pointInFloodArea(h.coordinates, a));
-    if (hit) h.roadAccess = false;
+    h.roadAccess = true; // reset; only confirmed closures flip it
+    await analyzeFacility(h, base.hubs, data.floodAreas, data.closures, floodOpts);
   }
 
   // real OSM road distances hub -> facility (fallback: haversine estimate)
