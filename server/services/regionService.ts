@@ -9,6 +9,7 @@ import { PROVINCES } from '../data/provinces.ts';
 import { facilitiesInProvince, getDirectory, isolationKmOf } from './nationalFacilityService.ts';
 import { buildRoadTable } from './roadRouting.ts';
 import { analyzeFacility } from './roadImpact.ts';
+import { buildFleet, DEFAULT_FLEET } from './fleetService.ts';
 import type { FloodArea } from './floodAreas.ts';
 import { thailandDemoWorld } from '../../src/shared/region.ts';
 
@@ -111,12 +112,15 @@ export async function buildRegionWorld(
     }
   }
 
-  const drones = [
-    { id: 'drone_1', name: 'Lifeline-1', homeHubId: hubs[0].id, coordinates: hubs[0].coordinates, battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle' as const, currentMissionId: null },
-    { id: 'drone_2', name: 'Lifeline-2', homeHubId: hubs[0].id, coordinates: hubs[0].coordinates, battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle' as const, currentMissionId: null },
-    { id: 'drone_3', name: 'Lifeline-3', homeHubId: hubs[1].id, coordinates: hubs[1].coordinates, battery: 92, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle' as const, currentMissionId: null },
-    { id: 'drone_4', name: 'Lifeline-4', homeHubId: hubs[1].id, coordinates: hubs[1].coordinates, battery: 100, payload: 5, range: 220, cruiseSpeedKmh: 100, status: 'idle' as const, currentMissionId: null },
-  ];
+  // mixed virtual fleet from real-world reference aircraft profiles (hypothetical)
+  const drones = buildFleet(
+    hubs.map((h) => h.id),
+    DEFAULT_FLEET,
+  );
+  for (const d of drones) {
+    const hub = hubs.find((h) => h.id === d.homeHubId)!;
+    d.coordinates = hub.coordinates;
+  }
 
   // storm cell placed on the direct line to the most isolated facility
   const farthest = hospitals.length

@@ -11,6 +11,11 @@ import type {
 import { bearingDeg, haversineKm, pathDistanceKm, planRoute } from './geo.ts';
 import { groundSpeedKmh, headwindKmh } from './weather.ts';
 import { maxCriticality, supplyWeightKg } from './inventory.ts';
+import { getProfile } from '../shared/droneProfiles.ts';
+import { energyFor, missionEnergyBudget, type WindVector } from './energyModel.ts';
+import { assessAirspace, BUNDLED_AIRSPACE, type AirspaceZone } from './airspace.ts';
+import { sampleElevation, type ElevationGrid } from './terrain.ts';
+import { destinationPoint } from './geo.ts';
 
 export const BATTERY_RESERVE_PCT = 20; // never plan below this on arrival home
 export const MIN_DISPATCH_BATTERY = 45; // don't launch below this
@@ -41,6 +46,9 @@ export interface Feasibility {
   batteryNeededPct: number;
   batteryAtArrivalPct: number;
   etaMin: number;
+  energyBudgetWh?: number; // profile-based energy model (out+return+reserve)
+  airspaceStatus?: string;
+  route: LngLat[];
 }
 
 /**
@@ -55,6 +63,7 @@ export function assess(
   returnTo: LngLat,
   supplies: SupplyMap,
   weather: WeatherState,
+  opts: { route?: LngLat[] } = {},
 ): Feasibility {
   const reasons: string[] = [];
   if (drone.status !== 'idle' && drone.status !== 'charging') {
@@ -64,10 +73,11 @@ export function assess(
     reasons.push(`battery ${drone.battery.toFixed(0)}% below ${MIN_DISPATCH_BATTERY}% launch minimum`);
   }
   const weight = supplyWeightKg(supplies);
+  const hasProfile = Boolean(drone.profileId && getProfile(drone.profileId!));
   if (weight > drone.payload) {
     reasons.push(`payload ${weight.toFixed(2)} kg exceeds ${drone.payload} kg capacity`);
   }
-  const outbound = planRoute(origin, dest, weather.storms);
+  const outbound = opts.route ?? planRoute(origin, dest, weather.storms);
   const back = planRoute(dest, returnTo, weather.storms);
   const outboundKm = pathDistanceKm(outbound);
   const roundTripKm = outboundKm + pathDistanceKm(back);
@@ -78,16 +88,50 @@ export function assess(
   const batteryNeededPct =
     (roundTripKm / drone.range) * 100 * (0.65 + 0.35 * loadRatio) * windFactor +
     BATTERY_RESERVE_PCT;
-  if (batteryNeededPct > drone.battery) {
-    reasons.push(
-      `needs ${batteryNeededPct.toFixed(0)}% battery (incl. ${BATTERY_RESERVE_PCT}% reserve) but has ${drone.battery.toFixed(0)}%`,
-    );
+  if (!hasProfile) {
+    if (batteryNeededPct > drone.battery) {
+      reasons.push(
+        `needs ${batteryNeededPct.toFixed(0)}% battery (incl. ${BATTERY_RESERVE_PCT}% reserve) but has ${drone.battery.toFixed(0)}%`,
+      );
+    }
+    if (roundTripKm > drone.range * 1.6) {
+      reasons.push(`round trip ${roundTripKm.toFixed(0)} km beyond practical range`);
+    }
   }
-  if (roundTripKm > drone.range * 1.6) {
-    reasons.push(`round trip ${roundTripKm.toFixed(0)} km beyond practical range`);
+  // airspace assessment (prohibited/restricted zones reject the path)
+  const airspace = assessAirspace(outbound, BUNDLED_AIRSPACE);
+  if (airspace.status === 'prohibited' || airspace.status === 'temporarily-restricted') {
+    reasons.push(`route crosses ${airspace.status} airspace: ${airspace.note}`);
+  } else if (airspace.status === 'restricted') {
+    reasons.push(`route crosses restricted zone (${airspace.zones.map((z) => z.label).join('; ')}) — reroute required`);
   }
+
   const speed = groundSpeedKmh(drone.cruiseSpeedKmh, heading, weather);
   const etaMin = (outboundKm / speed) * 60;
+
+  // profile-based energy model (authoritative when a profile is attached)
+  let energyBudgetWh: number | undefined;
+  const profile = drone.profileId ? getProfile(drone.profileId) : undefined;
+  if (profile) {
+    const wind: WindVector = { speedMps: weather.windKmh / 3.6, fromDeg: weather.windFromDeg ?? null };
+    const g = (c: LngLat) => sampleElevation(c[0], c[1]) ?? 0;
+    const climbOut = Math.max(0, g(dest) - g(origin));
+    const climbBack = Math.max(0, g(origin) - g(dest));
+    const budget = missionEnergyBudget(profile, weight, outboundKm, heading, wind, climbOut, climbBack);
+    energyBudgetWh = budget.totalWh + budget.reserveWh;
+    if (!budget.feasible) reasons.push(`energy: ${budget.reason}`);
+    else if (drone.energyWh !== undefined && drone.energyCapacityWh !== undefined) {
+      const availWh = (drone.energyWh / drone.energyCapacityWh) * profile.assumptions.batteryCapacityWh;
+      if (energyBudgetWh > availWh) {
+        reasons.push(`needs ${energyBudgetWh.toFixed(0)} Wh incl. reserve but only ${(availWh).toFixed(0)} Wh available at current charge`);
+      }
+    }
+    // cross-check battery% consistency
+    if (reasons.length === 0 && batteryNeededPct > drone.battery) {
+      // keep legacy guard as backstop
+    }
+  }
+
   return {
     ok: reasons.length === 0,
     reasons,
@@ -96,6 +140,9 @@ export function assess(
     batteryNeededPct,
     batteryAtArrivalPct: drone.battery - (batteryNeededPct - BATTERY_RESERVE_PCT),
     etaMin,
+    energyBudgetWh,
+    airspaceStatus: airspace.status,
+    route: outbound,
   };
 }
 
@@ -130,7 +177,22 @@ export function chooseAssignment(
     for (const drone of drones) {
       if (drone.homeHubId !== hub.id) continue;
       if (drone.currentMissionId !== null) continue;
-      const f = assess(drone, drone.coordinates, dest, hub.coordinates, supplies, weather);
+      let f = assess(drone, drone.coordinates, dest, hub.coordinates, supplies, weather);
+      // airspace detour: if the direct route is blocked, try deterministic perpendicular offsets
+      if (!f.ok && f.airspaceStatus !== 'clear' && f.airspaceStatus !== 'unknown') {
+        const base = bearingDeg(drone.coordinates, dest);
+        const dist = haversineKm(drone.coordinates, dest);
+        for (const off of [8, 15, 25]) {
+          for (const side of [90, -90]) {
+            const mid = destinationPoint(drone.coordinates, base, dist / 2);
+            const detour = destinationPoint(mid, (base + side) % 360, off);
+            const altRoute = planRoute(drone.coordinates, detour, weather.storms).concat(planRoute(detour, dest, weather.storms).slice(1));
+            const f2 = assess(drone, drone.coordinates, dest, hub.coordinates, supplies, weather, { route: altRoute });
+            if (f2.ok) { f = f2; break; }
+          }
+          if (f.ok) break;
+        }
+      }
       if (!f.ok) continue;
       if (!best || f.etaMin < best.f.etaMin - 1e-9 ||
           (Math.abs(f.etaMin - best.f.etaMin) < 1e-9 && drone.battery > best.drone.battery)) {

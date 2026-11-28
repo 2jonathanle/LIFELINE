@@ -20,6 +20,7 @@ import {
   refreshFromOverpass,
 } from './services/nationalFacilityService.ts';
 import { buildRegionWorld } from './services/regionService.ts';
+import { loadElevationGrid } from '../src/engine/terrain.ts';
 import { assessFacility } from './services/vulnerabilityAssessment.ts';
 import { PROVINCES } from './data/provinces.ts';
 import type { FloodArea } from './services/floodAreas.ts';
@@ -42,6 +43,7 @@ export function createApp() {
     speed: DEFAULT_SPEED, // 0 = paused (manual ticks only)
     timer: null as ReturnType<typeof setInterval> | null,
     dirReady: loadBundledDirectory(), // nationwide directory, offline snapshot
+    terrainReady: loadElevationGrid(), // bundled Mae Hong Son elevation grid (real DEM sampling)
   };
 
   async function rebuildWorld(mode: OperatingMode, world?: WorldState): Promise<void> {
@@ -51,6 +53,7 @@ export function createApp() {
       return;
     }
     await box.dirReady;
+    await box.terrainReady;
     // build the simulation world for the selected region from the directory
     const rw = mode === 'real-world' ? await loadRealWorldData() : null;
     lastFloodAreas = rw?.floodAreas ?? [];

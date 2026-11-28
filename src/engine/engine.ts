@@ -17,7 +17,11 @@ import type {
   WorldState,
 } from '../shared/types.ts';
 import { createInitialWorld } from '../shared/region.ts';
-import { alongPath, haversineKm, pathDistanceKm, planRoute, pathHitsStorm } from './geo.ts';
+import { alongPath, haversineKm, pathDistanceKm, planRoute, pathHitsStorm, bearingDeg } from './geo.ts';
+import { buildFlightProfile } from './flightPlanner.ts';
+import { sampleElevation, getElevationGridSync } from './terrain.ts';
+import { energyFor, type WindVector } from './energyModel.ts';
+import { getProfile } from '../shared/droneProfiles.ts';
 import { groundSpeedKmh, headwindKmh } from './weather.ts';
 import { CATALOG, PREDICT_HORIZON_H, shortageRisks, supplyWeightKg, urgencyOf } from './inventory.ts';
 import {
@@ -267,8 +271,48 @@ export class LogisticsEngine {
         (100 / drone.range) * (0.65 + 0.35 * loadRatio) * (1 + hw / 80);
       nav.distKm += stepKm;
       drone.battery = Math.max(0, drone.battery - drainPerKm * stepKm);
+      drone.speedKmh = speed;
       const after = alongPath(nav.path, nav.distKm);
       drone.coordinates = after.point;
+
+      // profile-based energy + altitude/phase from the mission flight profile
+      const profile = drone.profileId ? getProfile(drone.profileId) : undefined;
+      const missionForProfile = this.state.missions.find((m) => m.id === drone.currentMissionId);
+      if (profile && drone.energyWh !== undefined && drone.energyCapacityWh !== undefined) {
+        const wind: WindVector = { speedMps: this.state.weather.windKmh / 3.6, fromDeg: this.state.weather.windFromDeg ?? null };
+        const grid = getElevationGridSync();
+        const groundHere = sampleElevation(after.point[0], after.point[1], grid);
+        const wp = missionForProfile?.flightProfile;
+        if (wp && wp.length > 1) {
+          // interpolate altitude/phase at current distance along the route
+          const total = pathDistanceKm(nav.path);
+          const t = total > 0 ? Math.min(1, nav.distKm / total) : 0;
+          const idx = t * (wp.length - 1);
+          const i0 = Math.floor(idx), i1 = Math.min(wp.length - 1, i0 + 1);
+          const fr = idx - i0;
+          const alt = (wp[i0].altMslM ?? 0) + ((wp[i1].altMslM ?? 0) - (wp[i0].altMslM ?? 0)) * fr;
+          drone.altitudeMslM = alt;
+          drone.aglM = groundHere !== null ? alt - groundHere : undefined;
+          drone.phase = wp[i0].phase === 'landing' ? 'landing' : wp[i0].phase;
+        } else if (groundHere !== null) {
+          drone.altitudeMslM = groundHere + (profile ? 120 : 0);
+          drone.aglM = 120;
+          drone.phase = nav.delivering ? 'cruise' : 'cruise';
+        }
+        // energy drain from physics model at current phase
+        const phase = drone.phase ?? 'cruise';
+        const massKg = profile.specs.emptyMassKg + (profile.specs.batteryMassKg ?? 0) + nav.loadKg;
+        const w = massKg * 9.81;
+        const v = profile.specs.cruiseSpeedMps;
+        const eta = profile.assumptions.propEfficiency;
+        const pCruise = (w * v) / (eta * 8);
+        let powerW = pCruise;
+        if (phase === 'climb' || phase === 'takeoff') powerW = pCruise + w * profile.assumptions.climbRateMps;
+        if (phase === 'descent' || phase === 'landing') powerW = Math.max(0.25 * pCruise, pCruise - w * profile.assumptions.descentRateMps * 0.5);
+        const whUsed = (powerW * ((stepKm * 1000) / Math.max(1, speed / 3.6))) / 3600;
+        drone.energyWh = Math.max(0, drone.energyWh - whUsed);
+        drone.battery = Math.max(0, (drone.energyWh / drone.energyCapacityWh) * 100);
+      }
 
       const mission = this.state.missions.find((m) => m.id === drone.currentMissionId);
       if (mission && nav.delivering) {
@@ -426,6 +470,32 @@ export class LogisticsEngine {
       createdAtMin: this.state.timeMin,
       deliveredAtMin: null,
     };
+    // terrain-aware 3D flight profile + energy budget (simulation)
+    const grid = getElevationGridSync();
+    mission.flightProfile = buildFlightProfile(route, { grid: grid ?? undefined }).waypoints;
+    const profile = drone.profileId ? getProfile(drone.profileId) : undefined;
+    if (profile) {
+      const wind: WindVector = { speedMps: this.state.weather.windKmh / 3.6, fromDeg: this.state.weather.windFromDeg ?? null };
+      const g = (c: LngLat) => sampleElevation(c[0], c[1], grid) ?? 0;
+      const e = energyFor({
+        profile,
+        payloadKg: supplyWeightKg(req.supplies),
+        distanceKm: pathDistanceKm(route),
+        bearingDeg: bearingDeg(drone.coordinates, hospital.coordinates),
+        wind,
+        climbM: Math.max(0, g(hospital.coordinates) - g(drone.coordinates)),
+        descentM: Math.max(0, g(hospital.coordinates) - g(drone.coordinates)),
+        takeoffLandings: 1,
+      });
+      mission.energyBudgetWh = e.totalWh;
+      mission.airspaceStatus = 'assessed';
+      drone.energyWh = (drone.battery / 100) * profile.assumptions.batteryCapacityWh;
+      drone.energyCapacityWh = profile.assumptions.batteryCapacityWh;
+      drone.payloadKg = supplyWeightKg(req.supplies);
+      drone.altitudeMslM = g(drone.coordinates);
+      drone.aglM = 0;
+      drone.phase = 'takeoff';
+    }
     drone.status = 'outbound';
     drone.currentMissionId = mission.id;
     this.nav.set(drone.id, {

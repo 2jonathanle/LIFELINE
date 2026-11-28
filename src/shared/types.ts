@@ -80,7 +80,19 @@ export interface Hub {
   provenance?: DataSourceMetadata;
 }
 
-export type DroneStatus = 'idle' | 'charging' | 'outbound' | 'returning';
+export type DroneStatus = 'idle' | 'charging' | 'outbound' | 'returning' | 'held';
+
+/** Vertical flight phase of a simulated drone (visual + energy model). */
+export type FlightPhase = 'idle' | 'takeoff' | 'climb' | 'cruise' | 'descent' | 'landing' | 'hover' | 'charging';
+
+/** A route waypoint with optional 3D/terrain fields (2D map uses coord only). */
+export interface FlightWaypoint {
+  coord: LngLat;
+  groundM: number | null; // terrain elevation (null = no coverage)
+  altMslM: number | null; // aircraft altitude above sea level
+  aglM: number | null; // altitude above ground
+  phase: FlightPhase;
+}
 
 export interface Drone {
   id: string;
@@ -93,6 +105,16 @@ export interface Drone {
   cruiseSpeedKmh: number;
   status: DroneStatus;
   currentMissionId: string | null;
+  // --- aircraft profile / telemetry (virtual aircraft, real-world reference profile) ---
+  profileId?: string; // id in AIRCRAFT_PROFILES (src/shared/droneProfiles.ts)
+  profileLabel?: string; // e.g. 'DJI FlyCart 30 (reference profile) — virtual aircraft'
+  altitudeMslM?: number;
+  aglM?: number;
+  phase?: FlightPhase;
+  energyWh?: number; // remaining battery energy
+  energyCapacityWh?: number;
+  payloadKg?: number; // current load
+  speedKmh?: number;
 }
 
 export type MissionStatus = 'active' | 'delivered' | 'aborted';
@@ -113,6 +135,10 @@ export interface Mission {
   note: string;
   createdAtMin: number;
   deliveredAtMin: number | null;
+  // --- terrain-aware 3D flight profile + energy budget (simulation) ---
+  flightProfile?: FlightWaypoint[];
+  energyBudgetWh?: number;
+  airspaceStatus?: string;
 }
 
 export interface StormCell {
