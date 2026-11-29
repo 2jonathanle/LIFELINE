@@ -10,7 +10,6 @@ import { LogisticsEngine } from '../src/engine/index.ts';
 import type { DataSourceMetadata, ItemId, NationalFacility, OperatingMode, WorldState } from '../src/shared/types.ts';
 import { thailandDemoWorld } from '../src/shared/region.ts';
 import { loadRealWorldData } from './services/realWorld.ts';
-import { buildRealWorldWorld } from './worldBuilder.ts';
 import {
   loadBundledDirectory,
   getDirectory, getUnverified,
