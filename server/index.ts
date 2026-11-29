@@ -7,7 +7,7 @@
 import express from 'express';
 import cors from 'cors';
 import { LogisticsEngine } from '../src/engine/index.ts';
-import type { DataSourceMetadata, ItemId, OperatingMode, WorldState } from '../src/shared/types.ts';
+import type { DataSourceMetadata, ItemId, NationalFacility, OperatingMode, WorldState } from '../src/shared/types.ts';
 import { thailandDemoWorld } from '../src/shared/region.ts';
 import { loadRealWorldData } from './services/realWorld.ts';
 import { buildRealWorldWorld } from './worldBuilder.ts';
@@ -38,7 +38,6 @@ import { SCENARIO_PRESETS, type ScenarioPreset } from '../src/shared/types.ts';
 // Short, configurable timeout for external feeds — the demo must never hang on them.
 process.env.FETCH_TIMEOUT_MS ??= '6000';
 
-let lastFloodAreas: FloodArea[] | null = null;
 
 const DEFAULT_SPEED = 5; // sim-minutes per real second
 const MODES: OperatingMode[] = ['demo', 'real-world'];
@@ -57,6 +56,7 @@ export function createApp() {
     timer: null as ReturnType<typeof setInterval> | null,
     dirReady: loadBundledDirectory(), // nationwide directory, offline snapshot
     terrainReady: loadElevationGrid(), // bundled Mae Hong Son elevation grid (real DEM sampling)
+    lastFloodAreas: null as FloodArea[] | null, // per-app state, never module-global
   };
 
   // Rebuild generation guard: only the newest rebuild may swap the live engine,
@@ -90,7 +90,7 @@ export function createApp() {
     try {
       const rw = await loadRealWorldData(box.region);
       if (gen !== rebuildGen) return;
-      lastFloodAreas = rw.floodAreas ?? [];
+      box.lastFloodAreas = rw.floodAreas ?? [];
       const w = await buildRegionWorld(box.region, 'real-world', {
         floodAreas: rw.floodAreas ?? [],
         closures: rw.closures ?? [],
@@ -226,16 +226,27 @@ export function createApp() {
 
   app.get('/api/risk', (req, res) => {
     const province = String((req.query as { province?: string }).province ?? box.region);
-    const facilities = queryDirectory({ province, page: 0, pageSize: 50 }).items;
-    const assessments = facilities.map((f) =>
+    // page through the WHOLE province directory — never silently assess only the first 50
+    const all: NationalFacility[] = [];
+    let page = 0;
+    let total = 0;
+    for (;;) {
+      const r = queryDirectory({ province, page, pageSize: 500 });
+      total = r.total;
+      all.push(...r.items);
+      if (all.length >= r.total || r.items.length === 0) break;
+      page++;
+      if (page > 50) break; // hard safety cap: 25k records max
+    }
+    const assessments = all.map((f) =>
       assessFacility(f, {
-        floodAreas: lastFloodAreas ?? [],
+        floodAreas: box.lastFloodAreas ?? [],
         warnings: box.engine.state.weather.warnings,
         roadImpact: f.coordinates ? box.engine.state.hospitals.find((h) => h.name === f.name)?.roadStatusByHub?.[box.engine.state.hubs[0]?.id] : undefined,
       }),
     );
     assessments.sort((a, b) => b.score - a.score);
-    res.json({ province, count: assessments.length, assessments });
+    res.json({ province, count: assessments.length, totalInProvince: total, assessed: assessments.length, truncated: assessments.length < total, assessments });
   });
 
   // ------------------------------------------------------------ scenarios (Thailand, current region)

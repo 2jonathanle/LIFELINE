@@ -191,3 +191,15 @@ test('api: emergency endpoint validates item/units/severity; storm-cell guards e
     await close();
   }
 });
+
+test('api: /api/risk reports honest totals and never silently truncates', async () => {
+  const { base, close } = await boot();
+  try {
+    const risk = await getJson(base, '/api/risk?province=Mae%20Hong%20Son');
+    assert.ok(risk.totalInProvince > 0);
+    assert.equal(risk.assessed, risk.totalInProvince, 'all province facilities assessed');
+    assert.equal(risk.truncated, false);
+  } finally {
+    await close();
+  }
+});
