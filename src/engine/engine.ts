@@ -574,8 +574,14 @@ export class LogisticsEngine {
     );
     if (!assignment) return null;
     const { hub, drone, f } = assignment;
-    // reserve stock at the hub (units leave on-hand stock; reservedUnits is the
-    // display counter of stock committed to active missions)
+    // ATOMIC RESERVATION: re-verify stock immediately before deducting — the
+    // check-and-deduct pair is synchronous, so a same-tick competing request can
+    // never oversell the last units. If stock vanished, stay pending (the
+    // request_blocked event reports it) instead of dispatching phantom stock.
+    for (const [k, v] of Object.entries(req.supplies)) {
+      const st = hub.inventory[k as ItemId];
+      if (!st || st.units < (v ?? 0)) return null;
+    }
     for (const [k, v] of Object.entries(req.supplies)) {
       const st = hub.inventory[k as ItemId];
       st.units -= v ?? 0;
