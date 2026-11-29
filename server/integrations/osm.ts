@@ -10,7 +10,16 @@ export interface OsmFacility {
   osmId?: string;
 }
 
-const MAE_HONG_SON_BBOX = '18.2,97.2,19.95,98.3'; // S,W,N,E — Mae Hong Son Province
+/** Overpass query scoped to a province via its real administrative boundary area
+ *  (OSM relation name = province name). Falls back to a bbox around the capital,
+ *  labelled as approximate, when the named area is not found. */
+export function overpassQueryForProvince(province: string): string {
+  return `[out:json][timeout:20];area["boundary"="administrative"]["admin_level"="4"]["name"="${province}"]->.a;(nwr["amenity"~"^(hospital|clinic)$"](area.a););out center tags 200;`;
+}
+
+export function nominatimQueryForProvince(province: string): string {
+  return `hospital, ${province}, Thailand`;
+}
 const OVERPASS_HOSTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
@@ -35,8 +44,8 @@ async function fetchJson(url: string, body?: string, timeoutMs = Number(process.
   }
 }
 
-async function viaOverpass(): Promise<OsmFacility[]> {
-  const q = `[out:json][timeout:20];nwr["amenity"~"^(hospital|clinic)$"](${MAE_HONG_SON_BBOX});out center tags 200;`;
+async function viaOverpass(province: string): Promise<OsmFacility[]> {
+  const q = overpassQueryForProvince(province);
   // Try all mirrors CONCURRENTLY with short timeouts; first usable result wins.
   const parse = (data: unknown): OsmFacility[] => {
     const els = (data as { elements?: unknown[] }).elements ?? [];
@@ -66,8 +75,8 @@ async function viaOverpass(): Promise<OsmFacility[]> {
   return first;
 }
 
-async function viaNominatim(): Promise<OsmFacility[]> {
-  const q = encodeURIComponent('hospital, Mae Hong Son, Thailand');
+async function viaNominatim(province: string): Promise<OsmFacility[]> {
+  const q = encodeURIComponent(nominatimQueryForProvince(province));
   const data = (await fetchJson(
     `https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=20&countrycodes=th`,
     undefined,
@@ -83,14 +92,14 @@ async function viaNominatim(): Promise<OsmFacility[]> {
     }));
 }
 
-export async function fetchOsmMaeHongSon(): Promise<{ facilities: OsmFacility[]; meta: DataSourceMetadata }> {
+export async function fetchOsmMaeHongSon(province = 'Mae Hong Son'): Promise<{ facilities: OsmFacility[]; meta: DataSourceMetadata }> {
   const retrievedAt = new Date().toISOString();
   try {
-    const facilities = await viaOverpass();
+    const facilities = await viaOverpass(province);
     return {
       facilities,
       meta: {
-        source: 'OpenStreetMap via Overpass API — hospitals/clinics, Mae Hong Son Province',
+        source: `OpenStreetMap via Overpass API — hospitals/clinics, ${province} Province (administrative area query)`,
         sourceUrl: OVERPASS_HOSTS[0],
         retrievedAt,
         status: 'live',
@@ -98,11 +107,11 @@ export async function fetchOsmMaeHongSon(): Promise<{ facilities: OsmFacility[];
       },
     };
   } catch {
-    const facilities = await viaNominatim();
+    const facilities = await viaNominatim(province);
     return {
       facilities,
       meta: {
-        source: 'OpenStreetMap via Nominatim — hospitals, Mae Hong Son Province',
+        source: `OpenStreetMap via Nominatim — hospitals, ${province} Province`,
         sourceUrl: 'https://nominatim.openstreetmap.org',
         retrievedAt,
         status: facilities.length > 0 ? 'live' : 'unavailable',

@@ -18,7 +18,12 @@ async function fetchJson(url: string, apiKey: string, timeoutMs = Number(process
   }
 }
 
-export async function fetchMophHospitals(): Promise<{ hospitals: unknown[]; meta: DataSourceMetadata }> {
+/** MOPH hospital endpoint URL for a province (pure — testable). */
+export function mophHospitalUrl(province: string): string {
+  return `${API}/hospital?province=${encodeURIComponent(province)}`;
+}
+
+export async function fetchMophHospitals(province = 'Mae Hong Son'): Promise<{ hospitals: unknown[]; meta: DataSourceMetadata }> {
   const key = process.env.MOPH_API_KEY;
   const base: Omit<DataSourceMetadata, 'status' | 'retrievedAt'> = {
     source: 'Thailand Ministry of Public Health open data / HCODE facility registry',
@@ -30,7 +35,7 @@ export async function fetchMophHospitals(): Promise<{ hospitals: unknown[]; meta
     return { hospitals: [], meta: { ...base, status: 'unavailable', note: 'No MOPH_API_KEY configured; facility locations come from OpenStreetMap instead.' } };
   }
   try {
-    const data = (await fetchJson(`${API}/hospital?province=Mae%20Hong%20Son`, key)) as unknown;
+    const data = (await fetchJson(mophHospitalUrl(province), key)) as unknown;
     const list = Array.isArray(data) ? data : ((data as { result?: unknown[]; data?: unknown[] }).result ?? (data as { data?: unknown[] }).data ?? []);
     return {
       hospitals: list,

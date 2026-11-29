@@ -87,7 +87,7 @@ export function createApp() {
   /** Background enrichment: real feeds with short timeouts, then re-swap if still current. */
   async function enrichRealWorld(gen: number): Promise<void> {
     try {
-      const rw = await loadRealWorldData();
+      const rw = await loadRealWorldData(box.region);
       if (gen !== rebuildGen) return;
       lastFloodAreas = rw.floodAreas ?? [];
       const w = await buildRegionWorld(box.region, 'real-world', {

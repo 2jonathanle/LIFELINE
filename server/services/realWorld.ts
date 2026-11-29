@@ -77,18 +77,18 @@ async function withCache<T>(
 }
 
 /** Fetch (or cache-fallback) all real-world feeds for Thailand / Mae Hong Son. */
-export async function loadRealWorldData(): Promise<RealWorldData> {
+export async function loadRealWorldData(region = 'Mae Hong Son'): Promise<RealWorldData> {
   const [osm, tmd, tmdWarn, gistda, moph] = await Promise.all([
     withCache<OsmFacility[]>('osm-maehongson.json', async () => {
-      const r = await fetchOsmMaeHongSon();
+      const r = await fetchOsmMaeHongSon(region);
       return { data: r.facilities, meta: r.meta };
     }),
     withCache('tmd-weather.json', async () => {
-      const r = await fetchTmdWeather();
+      const r = await fetchTmdWeather(region);
       return { data: r.weather, meta: r.meta };
     }),
     withCache<WeatherWarning[]>('tmd-warnings.json', async () => {
-      const r = await fetchTmdWarnings();
+      const r = await fetchTmdWarnings(region);
       return { data: r.warnings, meta: r.meta };
     }),
     withCache<GistdaCache>(
@@ -100,7 +100,7 @@ export async function loadRealWorldData(): Promise<RealWorldData> {
       (d) => d.floodAreas.length === 0 && d.closures.length === 0,
     ),
     withCache('moph-hospitals.json', async () => {
-      const r = await fetchMophHospitals();
+      const r = await fetchMophHospitals(region);
       return { data: r.hospitals, meta: r.meta };
     }),
   ]);
