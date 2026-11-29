@@ -4,6 +4,7 @@
 // and region hubs (never nationwide) and are cached + rate-limited (OSRM demo
 // server allows ~1 req/s).
 import type { DataSourceMetadata, Hospital, Hub, ItemId, LngLat, StockLevel, WorldState } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 import { haversineKm } from '../../src/engine/geo.ts';
 import { PROVINCES } from '../data/provinces.ts';
 import { facilitiesInProvince, getDirectory, isolationKmOf } from './nationalFacilityService.ts';
@@ -154,7 +155,7 @@ export async function buildRegionWorld(
     for (const h of world.hospitals) {
       await analyzeFacility(h, hubs, opts.floodAreas ?? [], opts.closures ?? [], {
         source: 'GISTDA flood data',
-        fetchTimeoutMs: Number(process.env.FETCH_TIMEOUT_MS ?? 8000),
+        fetchTimeoutMs: fetchTimeoutMs(),
       });
     }
   }

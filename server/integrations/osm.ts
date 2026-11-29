@@ -1,6 +1,7 @@
 // OpenStreetMap integration — healthcare facilities in Mae Hong Son, Thailand.
 // Tries Overpass mirrors, falls back to Nominatim. No API key required.
 import type { DataSourceMetadata } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 
 export interface OsmFacility {
   id: string;
@@ -27,7 +28,7 @@ const OVERPASS_HOSTS = [
 ];
 const UA = 'LIFELINE-hackathon-demo/1.0 (Thailand medical logistics demo)';
 
-async function fetchJson(url: string, body?: string, timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 6000)): Promise<unknown> {
+async function fetchJson(url: string, body?: string, timeoutMs = fetchTimeoutMs()): Promise<unknown> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -80,7 +81,7 @@ async function viaNominatim(province: string): Promise<OsmFacility[]> {
   const data = (await fetchJson(
     `https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=20&countrycodes=th`,
     undefined,
-    Math.min(5000, Number(process.env.FETCH_TIMEOUT_MS ?? 6000)),
+    Math.min(5000, fetchTimeoutMs()),
   )) as { lat: string; lon: string; display_name: string; type: string; class: string }[];
   return data
     .filter((r) => r.class === 'amenity' || r.class === 'building')

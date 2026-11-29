@@ -14,6 +14,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DataSourceMetadata } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 
 const CACHE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'cache');
 const API = 'https://hcode.moph.go.th/api';
@@ -87,7 +88,7 @@ export async function fetchHcodeFacilities(opts: { maxPages?: number } = {}): Pr
   if (!key) {
     return { facilities: [], meta: { ...base, status: 'unavailable', classification: 'unavailable', note: 'No HCODE_API_KEY/MOPH_API_KEY configured (registration: https://hcode.moph.go.th). OSM snapshot remains the facility source; no HCODE values are fabricated.' } };
   }
-  const timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 6000);
+  const timeoutMs = fetchTimeoutMs();
   const maxPages = opts.maxPages ?? 200;
   const facilities: HcodeFacility[] = [];
   try {

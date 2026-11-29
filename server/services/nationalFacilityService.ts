@@ -27,6 +27,7 @@ import type {
   NationalFacility,
   ProvinceSource,
 } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 import { haversineKm } from '../../src/engine/geo.ts';
 import { mulberry32 } from '../../src/engine/rng.ts';
 import { PROVINCES } from '../data/provinces.ts';
@@ -287,7 +288,7 @@ async function loadBundledDirectoryUncached(): Promise<{ stats: DirectoryStats }
 }
 
 /** ONE bulk Overpass query for all of Thailand (hospitals + clinics + doctors + healthcare=*). Live mode only. */
-export async function refreshFromOverpass(timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 60000)): Promise<DataSourceMetadata> {
+export async function refreshFromOverpass(timeoutMs = Math.max(60000, fetchTimeoutMs())): Promise<DataSourceMetadata> { // bulk national query needs a longer budget
   const hosts = ['https://overpass.openstreetmap.fr/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter'];
   const q = `[out:json][timeout:110];area["ISO3166-1"="TH"]["admin_level"="2"]->.th;(nwr["amenity"~"^(hospital|clinic|doctors)$"](area.th);nwr["healthcare"](area.th););out center tags;`;
   for (const host of hosts) {

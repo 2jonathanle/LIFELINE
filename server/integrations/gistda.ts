@@ -1,13 +1,14 @@
 // GISTDA disaster / flood open API — https://disaster.gistda.or.th/v2/services/open-api
 // Requires an API key (GISTDA_API_KEY). Without it the feed is honestly 'unavailable'.
 import type { DataSourceMetadata } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 import { extractFloodAreas, extractRoadClosures, type FloodArea } from '../services/floodAreas.ts';
 
 const API = 'https://disaster.gistda.or.th/v2/services/open-api';
 // Exact path from your GISTDA open-api documentation (portal account required):
 const FLOOD_PATH = process.env.GISTDA_API_PATH ?? '/flood/1day';
 
-async function fetchJson(url: string, apiKey: string, timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 15000)): Promise<unknown> {
+async function fetchJson(url: string, apiKey: string, timeoutMs = fetchTimeoutMs()): Promise<unknown> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

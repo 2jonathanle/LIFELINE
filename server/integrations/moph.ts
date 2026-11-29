@@ -3,10 +3,11 @@
 // (https://hcode.moph.go.th) documents the facility registry. Without
 // credentials the feed is honestly 'unavailable'; OSM covers facilities.
 import type { DataSourceMetadata } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 
 const API = 'https://opendata.moph.go.th/api';
 
-async function fetchJson(url: string, apiKey: string, timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 15000)): Promise<unknown> {
+async function fetchJson(url: string, apiKey: string, timeoutMs = fetchTimeoutMs()): Promise<unknown> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

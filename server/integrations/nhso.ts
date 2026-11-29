@@ -13,6 +13,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DataSourceMetadata, SupplyEvent } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 
 const CACHE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'cache');
 const CKAN = 'https://data.go.th/api/3/action';
@@ -72,7 +73,7 @@ export async function fetchNhsoUtilisation(): Promise<{ events: SupplyEvent[]; m
     sourceUrl: `https://data.go.th/en/dataset/${DATASET}`,
     isSimulated: false,
   };
-  const timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 6000);
+  const timeoutMs = fetchTimeoutMs();
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);

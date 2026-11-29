@@ -3,6 +3,7 @@
 // TMD warnings (hold missions) — combined with explicitly simulated inventory,
 // drones and emergencies. Same engine, same algorithms; only inputs differ.
 import type { Hospital, ItemId, StockLevel, WorldState } from '../src/shared/types.ts';
+import { fetchTimeoutMs } from '../src/shared/timeout.ts';
 import { thailandDemoWorld } from '../src/shared/region.ts';
 import type { RealWorldData } from './services/realWorld.ts';
 import type { OsmFacility } from './integrations/osm.ts';
@@ -79,7 +80,7 @@ export async function buildRealWorldWorld(data: RealWorldData): Promise<WorldSta
   const floodOpts = {
     source: gistdaMeta?.source ?? 'GISTDA flood data',
     retrievedAt: gistdaMeta?.retrievedAt,
-    fetchTimeoutMs: Number(process.env.FETCH_TIMEOUT_MS ?? 8000),
+    fetchTimeoutMs: fetchTimeoutMs(),
   };
   for (const h of facilities) {
     h.roadAccess = true; // reset; only confirmed closures flip it

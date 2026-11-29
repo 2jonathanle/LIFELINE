@@ -18,6 +18,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DataSourceMetadata, SupplyEvent } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 
 const CACHE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'cache');
 const API = 'https://api-govspending.data.go.th/api';
@@ -84,7 +85,7 @@ export async function fetchProcurement(opts: { keyword?: string; maxPages?: numb
   if (!key) {
     return { events: [], meta: { ...base, status: 'unavailable', classification: 'unavailable', note: 'No GOVSPEND_API_KEY (register: https://opend.data.go.th/register_api). Contracts are not treated as deliveries.' } };
   }
-  const timeoutMs = Number(process.env.FETCH_TIMEOUT_MS ?? 6000);
+  const timeoutMs = fetchTimeoutMs();
   const kw = encodeURIComponent(opts.keyword ?? 'ยา'); // default search: medicines
   const events: SupplyEvent[] = [];
   try {

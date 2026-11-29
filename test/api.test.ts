@@ -203,3 +203,12 @@ test('api: /api/risk reports honest totals and never silently truncates', async 
     await close();
   }
 });
+
+test('timeout: single source of truth — fetchTimeoutMs honors env and defaults to 6000', async () => {
+  const { fetchTimeoutMs, DEFAULT_FETCH_TIMEOUT_MS } = await import('../src/shared/timeout.ts');
+  assert.equal(DEFAULT_FETCH_TIMEOUT_MS, 6000);
+  assert.equal(fetchTimeoutMs(), 2500, 'test env sets FETCH_TIMEOUT_MS=2500');
+  process.env.FETCH_TIMEOUT_MS = '9000';
+  assert.equal(fetchTimeoutMs(), 9000);
+  process.env.FETCH_TIMEOUT_MS = '2500';
+});

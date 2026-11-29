@@ -2,6 +2,7 @@
 // Requires OAuth2 client credentials (free registration at data.tmd.go.th).
 // Without TMD_CLIENT_ID / TMD_CLIENT_SECRET the feed is honestly 'unavailable'.
 import type { DataSourceMetadata, WeatherState, WeatherWarning } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 import { PROVINCES } from '../data/provinces.ts';
 
 /** Capital [lng, lat] of a province — the anchor for "nearest weather station". */
@@ -14,7 +15,7 @@ const API_URL = 'https://data.tmd.go.th/api/index1.php';
 
 async function fetchJson(url: string, opts: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number } = {}): Promise<unknown> {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? Number(process.env.FETCH_TIMEOUT_MS ?? 15000));
+  const t = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? fetchTimeoutMs());
   try {
     const r = await fetch(url, { method: opts.method ?? 'GET', headers: opts.headers, body: opts.body, signal: ctrl.signal });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);

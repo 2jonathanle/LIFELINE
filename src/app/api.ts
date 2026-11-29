@@ -14,7 +14,7 @@ export interface BackendClient {
     severity: 1 | 2 | 3 | 4 | 5;
     note?: string;
   }): Promise<void>;
-  activateStorm(stormId: string): Promise<void>;
+  activateStorm(): Promise<void>;
   setSpeed(speed: number): Promise<void>;
   setMode(mode: OperatingMode): Promise<void>;
   reset(): Promise<void>;

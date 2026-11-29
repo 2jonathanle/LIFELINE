@@ -2,6 +2,7 @@
 // contributors). Replaces the haversine*1.7 estimate when reachable; otherwise
 // falls back to the estimate and labels it as such.
 import type { DataSourceMetadata, Hospital, Hub, LngLat } from '../../src/shared/types.ts';
+import { fetchTimeoutMs } from '../../src/shared/timeout.ts';
 
 const OSRM = 'https://router.project-osrm.org/route/v1/driving';
 const cache = new Map<string, number>();
@@ -66,7 +67,7 @@ export async function refreshRoadTable(
   isCurrent: () => number,
   awaitAll = false,
 ): Promise<DataSourceMetadata> {
-  const perReqTimeout = Math.min(4000, Number(process.env.FETCH_TIMEOUT_MS ?? 6000));
+  const perReqTimeout = Math.min(4000, fetchTimeoutMs());
   const budget = Math.max(0, Number(process.env.OSRM_BUDGET ?? 12));
   const deadline = Date.now() + Number(process.env.OSRM_BUDGET_TIMEOUT_MS ?? 9000);
   let requests = 0;
