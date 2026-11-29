@@ -43,7 +43,14 @@ const MODES: OperatingMode[] = ['demo', 'real-world'];
 
 export function createApp() {
   const app = express();
-  app.use(cors());
+  // Local demo tool: only localhost dev origins may call the API cross-origin.
+  app.use(cors({
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true); // same-origin / curl
+      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return cb(null, true);
+      return cb(null, false);
+    },
+  }));
   app.use(express.json());
 
   // Authoritative state lives here, on the server.

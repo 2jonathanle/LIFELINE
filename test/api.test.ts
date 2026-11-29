@@ -240,3 +240,15 @@ test('api: /api/directory/matches returns a structured match report', async () =
     await close();
   }
 });
+
+test('api: CORS allows only localhost origins', async () => {
+  const { base, close } = await boot();
+  try {
+    const okRes = await fetch(base + '/api/health', { headers: { origin: 'http://localhost:5173' } });
+    assert.equal(okRes.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    const badRes = await fetch(base + '/api/health', { headers: { origin: 'https://evil.example' } });
+    assert.equal(badRes.headers.get('access-control-allow-origin'), null, 'foreign origin gets no ACAO header');
+  } finally {
+    await close();
+  }
+});
