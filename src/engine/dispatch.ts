@@ -167,11 +167,11 @@ export function chooseAssignment(
   const sortedHubs = [...hubs].sort((a, b) => haversineKm(a.coordinates, dest) - haversineKm(b.coordinates, dest));
   let best: Assignment | null = null;
   for (const hub of sortedHubs) {
-    // hub stock check
+    // hub stock check — a drone cannot deliver stock that does not exist
     let hubOk = true;
     for (const [k, v] of Object.entries(supplies)) {
       const s = hub.inventory[k as keyof typeof hub.inventory];
-      if (!s || s.units < (v ?? 0)) hubOk = false;
+      if (!s || s.units < (v ?? 0)) hubOk = false; // on-hand units (dispatch decrements units directly)
     }
     if (!hubOk) continue;
     for (const drone of drones) {

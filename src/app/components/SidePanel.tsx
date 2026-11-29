@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 import type { WorldState } from '../../engine/index.ts';
 import type { BackendClient } from '../api.ts';
 import { CATALOG, hoursUntilStockout, shortageRisks } from '../../engine/inventory.ts';
-import type { ItemId } from '../../shared/types.ts';
+import type { ItemId, ScenarioPreset } from '../../shared/types.ts';
+import { SCENARIO_PRESETS } from '../../shared/types.ts';
+import type { EngineEvent } from '../../engine/index.ts';
+import EventTimeline from './EventTimeline.tsx';
 
 const fmtMin = (m: number): string => `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m`;
 
@@ -97,15 +100,20 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onFocusProvince: (p: { name: string; capital: [number, number] } | null) => void;
+  events: EngineEvent[];
 }
 
-export default function SidePanel({ state, engine, selectedId, onSelect, onFocusProvince }: Props) {
+export default function SidePanel({ state, engine, selectedId, onSelect, onFocusProvince, events }: Props) {
   const [regions, setRegions] = useState<Region[]>([]);
   const [regionsLoading, setRegionsLoading] = useState(true);
   const [regionsError, setRegionsError] = useState<string | null>(null);
   const [regionPending, setRegionPending] = useState(false);
   const [modeSwitching, setModeSwitching] = useState<null | 'demo' | 'real-world'>(null);
   const [modeError, setModeError] = useState<string | null>(null);
+  const [preset, setPreset] = useState<ScenarioPreset>('random');
+  const [seedInput, setSeedInput] = useState('');
+  const [scnBusy, setScnBusy] = useState(false);
+  const [scnError, setScnError] = useState<string | null>(null);
   const selected = state.hospitals.find((h) => h.id === selectedId) ?? null;
   const activeMissions = state.missions.filter((m) => m.status === 'active');
 
@@ -126,6 +134,15 @@ export default function SidePanel({ state, engine, selectedId, onSelect, onFocus
     engine.setMode(m)
       .catch((e) => setModeError(`Switch to ${m} failed: ${String(e)}`))
       .finally(() => setModeSwitching(null));
+  };
+
+  const runScenario = (p: ScenarioPreset, seed?: number, replay = false) => {
+    if (scnBusy) return;
+    setScnBusy(true);
+    setScnError(null);
+    (replay ? engine.replayScenario() : engine.generateScenario(p, seed))
+      .catch((e) => setScnError(String(e)))
+      .finally(() => setScnBusy(false));
   };
 
   const changeRegion = (r: Region) => {
@@ -185,11 +202,26 @@ export default function SidePanel({ state, engine, selectedId, onSelect, onFocus
             <div key={i} className="flex items-center justify-between gap-1 text-[9px] text-slate-500">
               <span className="truncate" title={d.source}>{d.source.split('—')[0].trim()}</span>
               <span className={`shrink-0 rounded px-1 font-bold ${d.status === 'live' ? 'bg-emerald-900 text-emerald-400' : d.status === 'cached' || d.status === 'stale' ? 'bg-cyan-900 text-cyan-400' : d.status === 'simulated' ? 'bg-slate-800 text-slate-400' : 'bg-red-900 text-red-400'}`}>
-                {d.status.toUpperCase()}{d.isSimulated ? '·SIM' : ''}
+                {d.status.toUpperCase()}{d.classification === 'simulated' || d.isSimulated ? '·SIM' : d.classification === 'historical' ? '·HIST' : d.classification === 'estimated' ? '·EST' : ''}
               </span>
             </div>
           ))}
         </div>
+        {state.supplyChain && state.supplyChain.length > 0 && (
+          <div className="mt-2">
+            <div className="panel-title mb-1">Supply chain — {state.region}</div>
+            {state.supplyChain.filter((n) => n.tier <= 3).map((n) => {
+              const worst = n.items.reduce((m, it) => (it.stockoutRisk === 'stockout' ? 'stockout' : it.stockoutRisk === 'high' ? 'high' : it.stockoutRisk === 'low' && m !== 'high' && m !== 'stockout' ? 'low' : m), 'none' as 'none' | 'low' | 'high' | 'stockout');
+              const color = worst === 'stockout' ? 'text-red-400' : worst === 'high' ? 'text-amber-400' : worst === 'low' ? 'text-cyan-400' : 'text-slate-500';
+              return (
+                <div key={n.id} className="mt-0.5 flex items-center justify-between text-[9px]">
+                  <span className="truncate text-slate-400" title={n.name}>T{n.tier} · {n.name}</span>
+                  <span className={`shrink-0 font-bold ${color}`}>{n.hypothetical ? 'HYPOTHETICAL · ' : ''}{worst.toUpperCase()}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
         <div className="mt-2 grid grid-cols-4 gap-1 text-center mono text-[11px]">
           <div className="rounded bg-slate-800/70 p-1"><div className="font-bold text-orange-400">{state.stats.missionsDispatched}</div><div className="text-[9px] text-slate-500">dispatched</div></div>
           <div className="rounded bg-slate-800/70 p-1"><div className="font-bold text-cyan-300">{state.stats.predictiveDispatches}</div><div className="text-[9px] text-slate-500">predictive</div></div>
@@ -197,6 +229,53 @@ export default function SidePanel({ state, engine, selectedId, onSelect, onFocus
           <div className="rounded bg-slate-800/70 p-1"><div className="font-bold text-slate-200">{fmtMin(state.stats.totalTimeSavedMin)}</div><div className="text-[9px] text-slate-500">saved/road</div></div>
         </div>
       </div>
+
+      {/* seeded scenario controls — drive the real simulation engine */}
+      <div className="panel p-3">
+        <div className="panel-title">Scenario — {state.scenario ? state.scenario.label : 'none active (SIMULATED events)'}</div>
+        <div className="mt-1 flex gap-1">
+          <select
+            value={preset}
+            onChange={(e) => setPreset(e.target.value as ScenarioPreset)}
+            className="w-full rounded border border-slate-700 bg-slate-800 px-1 py-1 text-[10px] text-slate-200"
+          >
+            {SCENARIO_PRESETS.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        </div>
+        <div className="mt-1 flex gap-1">
+          <input
+            value={seedInput}
+            onChange={(e) => setSeedInput(e.target.value.replace(/[^0-9]/g, ''))}
+            placeholder={state.scenario ? `seed ${state.scenario.seed}` : 'seed (blank = random)'}
+            className="w-full rounded border border-slate-700 bg-slate-800 px-1 py-1 text-[10px] text-slate-200"
+          />
+        </div>
+        <div className="mt-1 flex gap-1">
+          <button disabled={scnBusy} onClick={() => runScenario(preset, seedInput ? Number(seedInput) : undefined)}
+            className="flex-1 rounded bg-orange-500 px-1 py-1 text-[10px] font-bold text-black hover:bg-orange-400 disabled:opacity-60">
+            {scnBusy ? '…' : 'NEW SCENARIO'}
+          </button>
+          <button disabled={scnBusy} onClick={() => runScenario('random')}
+            className="flex-1 rounded bg-slate-700 px-1 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-600 disabled:opacity-60">RANDOMISE</button>
+          <button disabled={scnBusy || !state.scenario} onClick={() => runScenario(preset, undefined, true)}
+            className="flex-1 rounded bg-cyan-700 px-1 py-1 text-[10px] font-bold text-white hover:bg-cyan-600 disabled:opacity-60">REPLAY</button>
+        </div>
+        {scnError && <div className="mt-1 rounded bg-red-950/70 px-2 py-1 text-[10px] text-red-400">{scnError}</div>}
+        {state.scenario && (
+          <div className="mt-1 text-[9px] leading-relaxed text-slate-500">
+            <div>id {state.scenario.id} · preset {state.scenario.preset} · {state.scenario.eventCount} scheduled events</div>
+            <div className="mt-0.5 rounded bg-slate-900/70 p-1">
+              <div className="font-bold text-slate-400">INITIAL CONDITIONS (SIMULATED)</div>
+              <div>facilities {state.scenario.initial.facilitiesActive} active · drones {state.scenario.initial.dronesAvailable}/{state.scenario.initial.dronesTotal} available</div>
+              <div>weather {state.scenario.initial.weatherLabel}</div>
+              <div>blood at hubs {state.scenario.initial.bloodUnitsAtHubs} units · stock adjustments {state.scenario.initial.stockAdjustments}</div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* real engine event timeline */}
+      <EventTimeline events={events} />
 
       {/* facilities */}
       <div className="panel p-3">

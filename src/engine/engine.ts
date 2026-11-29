@@ -24,6 +24,9 @@ import { energyFor, type WindVector } from './energyModel.ts';
 import { getProfile } from '../shared/droneProfiles.ts';
 import { groundSpeedKmh, headwindKmh } from './weather.ts';
 import { CATALOG, PREDICT_HORIZON_H, shortageRisks, supplyWeightKg, urgencyOf } from './inventory.ts';
+import { assessRegulatory, regulatoryLabel } from './regulatory.ts';
+import { advanceReplenishment } from './supplyChain.ts';
+import type { InitialConditions, ScenarioMetadata, ScenarioSpec, ScheduledScenarioEvent } from '../shared/types.ts';
 import {
   assess,
   chooseAssignment,
@@ -33,6 +36,7 @@ import {
   type DispatchRequest,
 } from './dispatch.ts';
 import * as analyst from './analyst.ts';
+import { resetAnalystCounter } from './analyst.ts';
 
 interface Nav {
   path: LngLat[];
@@ -77,6 +81,7 @@ export class LogisticsEngine {
 
   constructor(world: WorldState = createInitialWorld()) {
     this.state = world;
+    resetAnalystCounter(); // explanation ids restart per engine → reproducible replays
   }
 
   // ------------------------------------------------------------- interface
@@ -90,11 +95,107 @@ export class LogisticsEngine {
   }
 
   /** Advance the simulation by dtMin simulated minutes. */
+  private hubStockoutNotified = new Set<string>();
+  private blockedNotified = new Set<string>();
+  /** seeded scenario events scheduled to fire at absolute sim times */
+  private scheduled: { atMin: number; ev: ScheduledScenarioEvent }[] = [];
+
+  /** Apply seed-dependent SIMULATED starting conditions to the live world.
+   *  Stock is clamped to [0, capacity] (never negative, never over capacity);
+   *  drones only get idle/charging with bounded battery; weather override is the
+   *  caller's responsibility to only supply when the real source is simulated. */
+  applyInitialConditions(ic: InitialConditions): void {
+    for (const adj of ic.stockAdjustments) {
+      const hub = this.state.hubs.find((h) => h.id === adj.nodeId);
+      const hosp = this.state.hospitals.find((h) => h.id === adj.nodeId);
+      const inv = hub?.inventory ?? hosp?.inventory;
+      const s = inv?.[adj.item];
+      if (!s) continue;
+      const cap = s.capacityUnits ?? Infinity;
+      s.units = Math.max(0, Math.min(cap, adj.units));
+    }
+    for (const d of ic.drones) {
+      const drone = this.state.drones.find((x) => x.id === d.droneId);
+      if (!drone) continue;
+      drone.status = d.status;
+      drone.battery = Math.max(5, Math.min(100, d.battery));
+      if (d.status === 'charging') drone.currentMissionId = null;
+    }
+    if (ic.weather) {
+      this.state.weather.windKmh = ic.weather.windKmh;
+      this.state.weather.windFromDeg = ic.weather.windFromDeg;
+      const storm = this.state.weather.storms[0];
+      if (storm) storm.active = ic.weather.stormActive;
+    }
+  }
+
+  /** Attach a seeded scenario: records metadata and schedules its events.
+   *  The events drive THIS engine (real dispatch/inventory/weather paths). */
+  applyScenario(spec: ScenarioSpec): ScenarioMetadata {
+    const bloodUnits = this.state.hubs.reduce(
+      (a, h) => a + (h.inventory.blood_o_neg?.units ?? 0) + (h.inventory.blood_o_pos?.units ?? 0), 0,
+    );
+    const meta: ScenarioMetadata = {
+      id: spec.id, seed: spec.seed, preset: spec.preset, requestedPreset: spec.requestedPreset,
+      generatedAt: spec.generatedAt, label: spec.label, eventCount: spec.events.length,
+      initial: {
+        facilitiesActive: this.state.hospitals.length,
+        dronesAvailable: this.state.drones.filter((d) => d.status === 'idle').length,
+        dronesTotal: this.state.drones.length,
+        weatherLabel: spec.initialConditions.weather?.label ?? 'live/simulated baseline',
+        bloodUnitsAtHubs: Math.round(bloodUnits),
+        stockAdjustments: spec.initialConditions.stockAdjustments.length,
+      },
+    };
+    this.state.scenario = meta;
+    this.scheduled = spec.events.map((ev) => ({ atMin: ev.atMin, ev }));
+    return meta;
+  }
+
+  private fireScheduled(ev: ScheduledScenarioEvent): void {
+    if (ev.type === 'emergency' && ev.hospitalId && ev.item && ev.units) {
+      this.triggerEmergency({
+        hospitalId: ev.hospitalId, item: ev.item, units: ev.units,
+        severity: ev.severity ?? 3, note: ev.note,
+      });
+    } else if (ev.type === 'storm') {
+      const storm = this.state.weather.storms[0];
+      if (storm) this.activateStorm(storm.id);
+    } else if (ev.type === 'flood' && ev.hospitalId && ev.cause) {
+      this.triggerFlood({ hospitalId: ev.hospitalId, cause: ev.cause });
+    }
+  }
+
   tick(dtMin = 1): void {
     this.state.timeMin += dtMin;
+    // fire due seeded-scenario events (they enter the real dispatch pipeline)
+    if (this.scheduled.length) {
+      const due = this.scheduled.filter((s) => s.atMin <= this.state.timeMin);
+      this.scheduled = this.scheduled.filter((s) => s.atMin > this.state.timeMin);
+      for (const s of due) this.fireScheduled(s.ev);
+    }
     this.moveDrones(dtMin);
     this.consume(dtMin);
     this.refreshUrgency();
+    // multi-tier network: upstream replenishment with simulated lead time
+    for (const ev of advanceReplenishment(this.state.hubs, dtMin)) {
+      this.emit({ type: 'replenishment_arrived', atMin: this.state.timeMin, hubId: ev.hubId, item: ev.item, units: ev.units, fromTier: ev.fromTier });
+    }
+    // hub stockout watch: a hub at zero cannot serve any request for the item
+    for (const hub of this.state.hubs) {
+      for (const [k, st] of Object.entries(hub.inventory)) {
+        const key = `${hub.id}:${k}`;
+        if (st.units <= 0 && !this.hubStockoutNotified.has(key)) {
+          this.hubStockoutNotified.add(key);
+          this.emit({
+            type: 'hub_stockout', atMin: this.state.timeMin, hubId: hub.id, item: k as ItemId,
+            note: `${hub.name} is OUT OF STOCK of ${CATALOG[k as ItemId].label} — no drone can deliver it until upstream replenishment arrives (simulated lead time).`,
+          });
+        } else if (st.units > 0) {
+          this.hubStockoutNotified.delete(key);
+        }
+      }
+    }
     this.processPending();
     if (this.state.timeMin - this.lastPredictiveMin >= 5) {
       this.lastPredictiveMin = this.state.timeMin;
@@ -355,7 +456,11 @@ export class LogisticsEngine {
     if (mission && h && hub) {
       for (const [k, v] of Object.entries(mission.supplies)) {
         const item = k as ItemId;
-        h.inventory[item].units += v ?? 0;
+        const cap = h.inventory[item].capacityUnits;
+        const add = cap !== undefined ? Math.min(v ?? 0, Math.max(0, cap - h.inventory[item].units)) : v ?? 0;
+        h.inventory[item].units += add;
+        const st = hub.inventory[item];
+        st.reservedUnits = Math.max(0, (st.reservedUnits ?? 0) - (v ?? 0));
       }
       mission.status = 'delivered';
       mission.deliveredAtMin = this.state.timeMin;
@@ -394,6 +499,8 @@ export class LogisticsEngine {
       if (nav.returnSupplies) {
         for (const [k, v] of Object.entries(nav.returnSupplies)) {
           hub.inventory[k as ItemId].units += v ?? 0;
+          const st = hub.inventory[k as ItemId];
+          st.reservedUnits = Math.max(0, (st.reservedUnits ?? 0) - (v ?? 0));
         }
       }
     }
@@ -417,6 +524,24 @@ export class LogisticsEngine {
       if (!m) stillPending.push(req);
     }
     this.pending = stillPending;
+    // visible consequence: an emergency no hub can serve is reported, not silent
+    for (const req of stillPending) {
+      const key = `${req.hospitalId}:${Object.keys(req.supplies).join('+')}`;
+      const servable = this.state.hubs.some((hub) =>
+        Object.entries(req.supplies).every(([k, v]) => (hub.inventory[k as ItemId]?.units ?? 0) >= (v ?? 0)),
+      );
+      if (!servable && !this.blockedNotified.has(key)) {
+        this.blockedNotified.add(key);
+        const item = Object.keys(req.supplies)[0] as ItemId;
+        this.emit({
+          type: 'request_blocked', atMin: this.state.timeMin, hospitalId: req.hospitalId,
+          item, units: req.supplies[item] ?? 0,
+          reason: `No hub holds enough ${CATALOG[item].label} to serve this request (finite stock). Held until replenishment.`,
+        });
+      } else if (servable) {
+        this.blockedNotified.delete(key);
+      }
+    }
     // if an emergency is still unserved, preempt the lowest-priority active mission
     const emergency = this.pending.find((r) => r.kind === 'emergency');
     if (emergency) this.tryDiversion(emergency);
@@ -449,9 +574,12 @@ export class LogisticsEngine {
     );
     if (!assignment) return null;
     const { hub, drone, f } = assignment;
-    // reserve stock at the hub
+    // reserve stock at the hub (units leave on-hand stock; reservedUnits is the
+    // display counter of stock committed to active missions)
     for (const [k, v] of Object.entries(req.supplies)) {
-      hub.inventory[k as ItemId].units -= v ?? 0;
+      const st = hub.inventory[k as ItemId];
+      st.units -= v ?? 0;
+      st.reservedUnits = (st.reservedUnits ?? 0) + (v ?? 0);
     }
     const route = planRoute(drone.coordinates, hospital.coordinates, this.state.weather.storms);
     const mission: Mission = {
@@ -468,6 +596,10 @@ export class LogisticsEngine {
       kind: req.kind,
       note: req.note,
       createdAtMin: this.state.timeMin,
+      regulatoryStatus: (() => {
+        const prof = drone.profileId ? getProfile(drone.profileId) : undefined;
+        return regulatoryLabel(assessRegulatory(prof?.specs.maxTakeoffMassKg ?? drone.payload + 25, drone.profileLabel ?? drone.name));
+      })(),
       deliveredAtMin: null,
     };
     // terrain-aware 3D flight profile + energy budget (simulation)

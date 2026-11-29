@@ -28,6 +28,7 @@ import type {
   ProvinceSource,
 } from '../../src/shared/types.ts';
 import { haversineKm } from '../../src/engine/geo.ts';
+import { mulberry32 } from '../../src/engine/rng.ts';
 import { PROVINCES } from '../data/provinces.ts';
 import {
   inThailandPadBBox,
@@ -458,16 +459,21 @@ export function queryDirectory(query: DirectoryQuery): { total: number; page: nu
  * the provincial capital), then clinics to fill the cap. NOT alphabetical, and
  * no capacity/demand is implied — this is a demo set, not a needs assessment.
  */
-export function facilitiesInProvince(province: string, cap = 12): NationalFacility[] {
+export function facilitiesInProvince(province: string, cap = 12, selectionSeed?: number): NationalFacility[] {
   const inProv = directory.filter((f) => f.province === province && f.coordinates && !f.suspectedDuplicateOf);
-  const hospitals = inProv.filter((f) => f.category === 'hospital');
+  let hospitals = inProv.filter((f) => f.category === 'hospital');
   const others = inProv.filter((f) => f.category !== 'hospital');
   const capital = PROVINCES.find((p) => p.name === province)?.capital;
   const dist = (f: NationalFacility) => (capital ? haversineKm(f.coordinates!, capital) : 0);
-  // greedy farthest-point sampling: start from the most isolated hospital, then
-  // repeatedly add the facility farthest from everything already selected
+  // greedy farthest-point sampling for geographic spread. With a selectionSeed the
+  // starting facility and tie-break order are seeded, so different scenarios use
+  // different (equally valid) subsets of the SAME real directory records.
   const picked: NationalFacility[] = [];
-  const remaining = [...hospitals].sort((a, b) => isolationKmOf(b) - isolationKmOf(a));
+  let remaining = [...hospitals].sort((a, b) => isolationKmOf(b) - isolationKmOf(a));
+  if (selectionSeed !== undefined) {
+    const rng = mulberry32(selectionSeed);
+    remaining = [...hospitals].sort(() => rng() - 0.5);
+  }
   if (remaining.length) picked.push(remaining[0]);
   while (picked.length < Math.min(cap, hospitals.length)) {
     let best: NationalFacility | null = null;

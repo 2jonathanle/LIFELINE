@@ -91,6 +91,7 @@ export default function App() {
         </div>
       </div>
       <SidePanel
+        events={events}
         state={state}
         engine={backend}
         selectedId={selectedId}

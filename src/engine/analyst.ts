@@ -14,6 +14,11 @@ import { CATALOG, hoursUntilStockout } from './inventory.ts';
 import type { Feasibility } from './dispatch.ts';
 
 let counter = 0;
+/** Reset the explanation-id counter. The engine calls this on construction so
+ *  explanation ids are reproducible per engine instance (seeded replays match). */
+export function resetAnalystCounter(n = 0): void {
+  counter = n;
+}
 function expl(atMin: number, headline: string, bullets: string[]): DecisionExplanation {
   counter += 1;
   return { id: `X${counter}`, atMin, headline, bullets };

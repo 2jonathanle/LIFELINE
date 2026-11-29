@@ -32,6 +32,10 @@ export interface StockLevel {
   units: number; // on-hand units
   consumptionPerHour: number; // average burn rate at this facility (0 for hubs)
   reorderPoint: number; // predictive dispatch threshold in units
+  /** finite-stock extensions (optional; absent = legacy unlimited hub behaviour) */
+  capacityUnits?: number; // max storable units of this item at this node
+  reservedUnits?: number; // units reserved by active/pending missions (not available for new allocations)
+  minUnits?: number; // minimum operating stock (below this = stockout risk flag)
 }
 
 export type FacilityKind = 'hospital' | 'clinic';
@@ -68,7 +72,7 @@ export interface Hospital {
   provenance?: DataSourceMetadata;
 }
 
-/** Drone distribution centre. */
+/** Drone distribution centre / supply-chain node. */
 export interface Hub {
   id: string;
   name: string;
@@ -78,6 +82,20 @@ export interface Hub {
   /** true for hypothetical hubs (not a real facility) */
   hypothetical?: boolean;
   provenance?: DataSourceMetadata;
+  /**
+   * Multi-tier distribution network. Tier 1 = national (e.g. GPO warehouses —
+   * organisation real, exact coordinates unverified), tier 2 = regional
+   * distribution centre, tier 3 = provincial/local hub. Real facilities are
+   * never placed above tier 3; tier 1/2 nodes are organisational placeholders
+   * unless a verified source provides coordinates.
+   */
+  tier?: 1 | 2 | 3;
+  /** upstream node this hub is replenished from (null = top of chain) */
+  upstreamId?: string | null;
+  /** simulated replenishment lead time from upstream, hours (simulation assumption) */
+  replenishmentLeadHours?: number;
+  /** simulated hours since last upstream replenishment delivery */
+  hoursSinceReplenishment?: number;
 }
 
 export type DroneStatus = 'idle' | 'charging' | 'outbound' | 'returning' | 'held';
@@ -139,6 +157,7 @@ export interface Mission {
   flightProfile?: FlightWaypoint[];
   energyBudgetWh?: number;
   airspaceStatus?: string;
+  regulatoryStatus?: string; // CAAT eligibility layer — informational, never an authorisation
 }
 
 export interface StormCell {
@@ -276,6 +295,77 @@ export interface DataSourceMetadata {
   status: 'live' | 'cached' | 'stale' | 'simulated' | 'unavailable';
   isSimulated: boolean;
   note?: string;
+  license?: string;
+  /** credibility classification — never present simulated values as real data */
+  classification?: 'real' | 'historical' | 'estimated' | 'simulated' | 'unavailable';
+}
+
+// ---------------------------------------------------------------------------
+// Unified medical supply data model: procurement / receipt / distribution /
+// inventory / consumption are SEPARATE event types and must never be
+// double-counted or conflated (a contract is not a delivery).
+// ---------------------------------------------------------------------------
+
+export type SupplyEventType = 'procurement' | 'receipt' | 'distribution' | 'inventory-snapshot' | 'consumption';
+
+export interface SupplyEvent {
+  id: string;
+  type: SupplyEventType;
+  itemId: string; // medicine/supply identifier (normalised where a master exists)
+  facilityId?: string; // HCODE / OSM id of the facility, when facility-specific
+  quantity?: number; // only when the source actually supplies a quantity
+  unit?: string; // unit of measurement as published
+  valueThb?: number; // contract value — NOT a quantity
+  period?: string; // reporting period (e.g. fiscal year) for aggregates
+  occurredAt?: string; // event date as published
+  source: string;
+  sourceUrl?: string;
+  retrievedAt: string;
+  classification: 'real' | 'historical' | 'estimated' | 'simulated' | 'unavailable';
+  confidence: 'high' | 'medium' | 'low';
+  note?: string;
+}
+
+/** HCODE ↔ OSM facility match with explicit confidence; ambiguous matches are
+ *  flagged, never auto-merged on name alone. */
+export interface HcodeMatch {
+  hcode: string;
+  hcodeName: string;
+  osmId?: string;
+  osmName?: string;
+  province?: string;
+  distanceKm?: number;
+  method: 'exact-hcode' | 'name-proximity' | 'name-only' | 'unresolved';
+  confidence: 'high' | 'medium' | 'low' | 'none';
+  merged: boolean; // true only for exact-hcode matches
+  note?: string;
+}
+
+export interface MatchReport {
+  generatedAt: string;
+  hcodeRecords: number;
+  matched: number;
+  unresolved: number;
+  ambiguous: number;
+  matches: HcodeMatch[];
+  source: DataSourceMetadata;
+}
+
+/** Versioned Thai drone regulatory assessment (CAAT). Informational only —
+ *  a passing simulation is NEVER a legal flight authorisation. */
+export interface RegulatoryAssessment {
+  ruleset: string; // e.g. 'CAAT UAS Ministerial Regulation B.E. 2568 + 2026 >25 kg provisions'
+  rulesetSource: string;
+  rulesetEffective?: string;
+  verifiedFromSource: boolean; // false when the regulator site was unreachable
+  aircraftMtomKg: number;
+  weightCategory: '<2kg' | '2-25kg' | '>25kg';
+  registrationRequired: boolean;
+  operatorCertRequired: boolean;
+  pilotLicenceRequired: boolean;
+  status: 'eligible-with-conditions' | 'review-required' | 'not-assessed';
+  conditions: string[];
+  note: string;
 }
 
 export interface WorldState {
@@ -291,6 +381,94 @@ export interface WorldState {
   weather: WeatherState;
   explanations: DecisionExplanation[]; // ring buffer of AI-analyst decisions
   stats: NetworkStats;
+  /** multi-tier supply-chain view (tiers, upstream links, stockout risk) — additive */
+  supplyChain?: SupplyChainNode[];
+  /** active seeded scenario (if any) — reset clears it */
+  scenario?: ScenarioMetadata;
+}
+
+export interface SupplyChainNode {
+  id: string;
+  name: string;
+  tier: 1 | 2 | 3 | 4;
+  coordinates?: LngLat;
+  hypothetical: boolean;
+  upstreamId?: string | null;
+  items: { item: ItemId; units: number; capacity?: number; reserved?: number; reorderPoint: number; hoursUntilStockout: number | null; stockoutRisk: 'none' | 'low' | 'high' | 'stockout' }[];
+  provenance?: DataSourceMetadata;
+}
+
+// ---------------------------------------------------------------------------
+// Scenario engine: seeded, reproducible scenario generation. Only simulated
+// operational events are randomised — never real-world data.
+// ---------------------------------------------------------------------------
+
+export type ScenarioPreset =
+  | 'normal'
+  | 'rural-emergency'
+  | 'blood-shortage'
+  | 'severe-weather'
+  | 'multi-emergency'
+  | 'supply-disruption'
+  | 'random';
+
+export const SCENARIO_PRESETS: ScenarioPreset[] = [
+  'normal', 'rural-emergency', 'blood-shortage', 'severe-weather', 'multi-emergency', 'supply-disruption', 'random',
+];
+
+export interface ScheduledScenarioEvent {
+  atMin: number; // simulated minutes after scenario start
+  type: 'emergency' | 'storm' | 'flood';
+  hospitalId?: string;
+  item?: ItemId;
+  units?: number;
+  severity?: 1 | 2 | 3 | 4 | 5;
+  /** recipient ABO/RhD type for blood requests (PRBC model) */
+  recipientType?: string;
+  note?: string;
+  cause?: string;
+}
+
+/** Seed-dependent STARTING conditions — all SIMULATED, reproducible from the seed.
+ *  Real-world data (coordinates, roads, specs, live observations) is never in here. */
+export interface InitialConditions {
+  /** absolute simulated stock per node+item (clamped to [0, capacity] at apply time) */
+  stockAdjustments: { nodeId: string; item: ItemId; units: number }[];
+  /** initial drone state — fleet composition unchanged, only availability/battery vary */
+  drones: { droneId: string; status: 'idle' | 'charging'; battery: number }[];
+  /** simulated weather override — only applied when the live weather source is NOT real */
+  weather?: { windKmh: number; windFromDeg: number | null; stormActive: boolean; label: string };
+}
+
+export interface ScenarioSpec {
+  id: string;
+  seed: number;
+  preset: ScenarioPreset;
+  /** the preset as requested ('random' stays 'random') — replay must use this,
+   *  not the resolved preset, or the seeded rng stream shifts */
+  requestedPreset: ScenarioPreset;
+  generatedAt: string;
+  label: string;
+  events: ScheduledScenarioEvent[];
+  initialConditions: InitialConditions;
+}
+
+export interface ScenarioMetadata {
+  id: string;
+  seed: number;
+  preset: ScenarioPreset;
+  requestedPreset: ScenarioPreset;
+  generatedAt: string;
+  label: string;
+  eventCount: number;
+  initial: {
+    facilitiesActive: number;
+    dronesAvailable: number;
+    dronesTotal: number;
+    weatherLabel: string;
+    bloodUnitsAtHubs: number;
+    stockAdjustments: number;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -348,4 +526,7 @@ export type EngineEvent =
       timeSavedMin: number | null;
       explanation: DecisionExplanation;
     }
-  | { type: 'drone_returned'; atMin: number; droneId: string };
+  | { type: 'drone_returned'; atMin: number; droneId: string }
+  | { type: 'hub_stockout'; atMin: number; hubId: string; item: ItemId; note: string }
+  | { type: 'request_blocked'; atMin: number; hospitalId: string; item: ItemId; units: number; reason: string }
+  | { type: 'replenishment_arrived'; atMin: number; hubId: string; item: ItemId; units: number; fromTier: number };

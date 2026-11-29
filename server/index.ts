@@ -13,7 +13,7 @@ import { loadRealWorldData } from './services/realWorld.ts';
 import { buildRealWorldWorld } from './worldBuilder.ts';
 import {
   loadBundledDirectory,
-  getDirectory,
+  getDirectory, getUnverified,
   getDirectorySources,
   computeStats,
   queryDirectory,
@@ -25,6 +25,14 @@ import { assessFacility } from './services/vulnerabilityAssessment.ts';
 import { PROVINCES } from './data/provinces.ts';
 import type { FloodArea } from './services/floodAreas.ts';
 import { refreshRoadTable } from './services/roadRouting.ts';
+import { supplyChainView } from './services/distributionNetwork.ts';
+import { fetchHcodeFacilities, loadHcodeCache } from './integrations/hcode.ts';
+import { matchHcodeToOsm } from './services/hcodeMatching.ts';
+import { fetchNhsoUtilisation, loadNhsoCache } from './integrations/nhso.ts';
+import { fetchProcurement, loadProcurementCache } from './integrations/govSpending.ts';
+import { dmsicAdapter } from './integrations/dmsic.ts';
+import { applyGeneratedScenario } from './services/scenarioService.ts';
+import { SCENARIO_PRESETS, type ScenarioPreset } from '../src/shared/types.ts';
 
 // Short, configurable timeout for external feeds — the demo must never hang on them.
 process.env.FETCH_TIMEOUT_MS ??= '6000';
@@ -61,7 +69,7 @@ export function createApp() {
    * asynchronously afterwards and applied when they arrive (enrichRealWorld).
    * Demo mode stays fully offline and deterministic — no external requests.
    */
-  async function rebuildWorld(mode: OperatingMode, world?: WorldState): Promise<void> {
+  async function rebuildWorld(mode: OperatingMode, world?: WorldState, opts: { selectionSeed?: number } = {}): Promise<void> {
     const gen = ++rebuildGen;
     if (world) {
       if (gen === rebuildGen) box.engine = new LogisticsEngine(world);
@@ -69,7 +77,7 @@ export function createApp() {
     }
     await box.dirReady;
     await box.terrainReady;
-    const w = await buildRegionWorld(box.region, mode, { deferRoads: true }); // instant, haversine-labelled
+    const w = await buildRegionWorld(box.region, mode, { deferRoads: true, selectionSeed: opts.selectionSeed }); // instant, haversine-labelled
     if (gen !== rebuildGen) return; // superseded by a newer request
     box.mode = mode;
     box.engine = new LogisticsEngine(w);
@@ -101,6 +109,7 @@ export function createApp() {
 
   const statePayload = () => ({
     ...box.engine.getState(),
+    supplyChain: supplyChainView(box.engine.state),
     events: box.engine.getEventLog(),
     predictions: box.engine.getPredictions(),
   });
@@ -208,6 +217,8 @@ export function createApp() {
       mode: box.mode,
       simulation: box.engine.state.stats,
       facilitiesInRegion: box.engine.state.hospitals.length,
+      facilitiesInRegionTotal: queryDirectory({ province: box.region, page: 0, pageSize: 1 }).total,
+      scenario: box.engine.state.scenario ?? null,
       dataSources: [...getDirectorySources(), ...box.engine.state.dataSources],
     });
   });
@@ -244,6 +255,44 @@ export function createApp() {
     });
     box.engine.tick(0.01);
     res.json({ ok: true, state: statePayload() });
+  });
+
+  // ------------------------------------------------- seeded scenario engine
+  /** Generate a fresh seeded scenario on a CLEAN world (reset + new seed). */
+  app.post('/api/scenarios/generate', async (req, res) => {
+    try {
+      const preset = String(req.body?.preset ?? 'random') as ScenarioPreset;
+      if (!SCENARIO_PRESETS.includes(preset)) {
+        return res.status(400).json({ error: `preset must be one of ${SCENARIO_PRESETS.join(', ')}` });
+      }
+      const seed = req.body?.seed !== undefined ? Number(req.body.seed) : undefined;
+      if (seed !== undefined && (!Number.isFinite(seed) || seed < 0)) {
+        return res.status(400).json({ error: 'seed must be a non-negative number' });
+      }
+      // ONE seed drives both facility selection and scenario generation, so
+      // REPLAY (which reuses scenario.seed for both) reproduces the exact start.
+      const useSeed = seed ?? (Math.floor(Date.now() % 2147483647) >>> 0);
+      await rebuildWorld(box.mode, undefined, { selectionSeed: useSeed }); // clean state + seeded facility selection
+      const summary = applyGeneratedScenario(box.engine, preset, useSeed, box.region);
+      res.json({ ok: true, ...summary, state: statePayload() });
+    } catch (err) {
+      res.status(500).json({ error: `scenario generation failed: ${String(err)}` });
+    }
+  });
+
+  /** Replay the active scenario with its original seed on a clean world. */
+  app.post('/api/scenarios/replay', async (req, res) => {
+    try {
+      const cur = box.engine.state.scenario;
+      const preset = (cur?.requestedPreset ?? cur?.preset ?? 'random') as ScenarioPreset;
+      const seed = cur?.seed ?? (req.body?.seed !== undefined ? Number(req.body.seed) : undefined);
+      const useSeed = seed ?? (Math.floor(Date.now() % 2147483647) >>> 0);
+      await rebuildWorld(box.mode, undefined, { selectionSeed: useSeed });
+      const summary = applyGeneratedScenario(box.engine, preset, useSeed, box.region);
+      res.json({ ok: true, replayed: true, ...summary, state: statePayload() });
+    } catch (err) {
+      res.status(500).json({ error: `replay failed: ${String(err)}` });
+    }
   });
 
   /** Scenario B: activate the region's storm cell (reroutes active missions). */
@@ -303,6 +352,35 @@ export function createApp() {
     } catch (err) {
       res.status(500).json({ error: `reset failed: ${String(err)}` });
     }
+  });
+
+  // ------------------------------------------- supply chain + matching + sources
+  /** Multi-tier supply-chain view of the live world (tiers, stock, stockout risk). */
+  app.get('/api/supply-chain', (_req, res) => {
+    res.json({ region: box.region, nodes: supplyChainView(box.engine.state) });
+  });
+
+  /** HCODE ↔ OSM match report (live fetch when key configured, else cache, else unavailable). */
+  app.get('/api/directory/matches', async (_req, res) => {
+    const live = await fetchHcodeFacilities();
+    const hcode = live.facilities.length ? live : await loadHcodeCache();
+    const report = matchHcodeToOsm(hcode.facilities, [...getDirectory(), ...getUnverified()], new Date().toISOString(), hcode.meta);
+    res.json(report);
+  });
+
+  /** Unified data-source transparency: every integration + its honest status/classification. */
+  app.get('/api/data-sources', async (_req, res) => {
+    const [nhso, egp, dmsic] = await Promise.all([
+      fetchNhsoUtilisation().then((r) => (r.events.length ? r : loadNhsoCache())).catch(() => loadNhsoCache()),
+      fetchProcurement({ maxPages: 3 }).then((r) => (r.events.length ? r : loadProcurementCache())).catch(() => loadProcurementCache()),
+      dmsicAdapter.fetchInventory('').catch(() => ({ events: [], meta: { source: 'DMSIC / PHDB hospital inventory', status: 'unavailable' as const, classification: 'unavailable' as const, isSimulated: false } })),
+    ]);
+    res.json({
+      directory: getDirectorySources(),
+      simulation: box.engine.state.dataSources,
+      supply: [nhso.meta, egp.meta, dmsic.meta],
+      note: 'classification: real | historical | estimated | simulated | unavailable. Procurement contracts are historical events, never inventory.',
+    });
   });
 
   // 404 + error handler

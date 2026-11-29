@@ -10,33 +10,17 @@ import { facilitiesInProvince, getDirectory, isolationKmOf } from './nationalFac
 import { buildRoadTable } from './roadRouting.ts';
 import { analyzeFacility } from './roadImpact.ts';
 import { buildFleet, DEFAULT_FLEET } from './fleetService.ts';
+import { buildUpstreamChain, linkProvincialHub, finiteHubStock, DEFAULT_NETWORK_CONFIG } from './distributionNetwork.ts';
+import { simulatedStock } from '../../src/engine/demandModel.ts';
 import type { FloodArea } from './floodAreas.ts';
 import { thailandDemoWorld } from '../../src/shared/region.ts';
 
-function hash(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0) / 4294967296;
-}
-
-function simulatedInventory(id: string, isHospital: boolean): Record<ItemId, StockLevel> {
-  const r = (min: number, max: number) => min + hash(id + min.toString()) * (max - min);
-  const items: ItemId[] = ['blood_o_neg', 'blood_o_pos', 'antivenom', 'insulin', 'oxytocin', 'iv_fluids', 'tourniquet', 'morphine'];
-  const out = {} as Record<ItemId, StockLevel>;
-  for (const item of items) {
-    const units = isHospital ? r(4, 20) : r(1, 6);
-    const cph = isHospital ? r(0.1, 0.8) : r(0.03, 0.12);
-    const insulinLow = hash(id + 'insulin') < 0.25;
-    out[item] = {
-      units: item === 'insulin' && insulinLow ? 2 : units,
-      consumptionPerHour: item === 'insulin' && insulinLow ? 0.4 : cph,
-      reorderPoint: Math.max(2, Math.round(cph * 8)),
-    };
-  }
-  return out;
+// Facility inventory is SIMULATED and driven by the transparent demand model
+// (src/engine/demandModel.ts): every figure's inputs are exposed there and all
+// of them are labelled simulation assumptions until authorised inventory data
+// (DMSIC/HOSxP) is available.
+function simulatedInventory(id: string, isHospital: boolean, beds?: number): Record<ItemId, StockLevel> {
+  return simulatedStock(id, isHospital ? 'hospital' : 'clinic', { beds });
 }
 
 const MAJOR_HUBS: [string, LngLat][] = [
@@ -62,13 +46,15 @@ export async function buildRegionWorld(
      *  refreshRoadTable patches real road times in the background. Keeps DEMO MODE
      *  fully offline and region/mode switches instant. */
     deferRoads?: boolean;
+    /** seed for varying WHICH directory facilities join the simulation (real records, seeded choice) */
+    selectionSeed?: number;
   } = {},
 ): Promise<WorldState> {
   const prov = PROVINCES.find((p) => p.name === province);
   if (!prov) throw new Error(`unknown province: ${province}`);
   const base = thailandDemoWorld();
 
-  const dirFacilities = facilitiesInProvince(province, 12);
+  const dirFacilities = facilitiesInProvince(province, 12, opts.selectionSeed);
   const hospitals: Hospital[] = dirFacilities.map((f) => ({
     id: `sim_${f.id.replace(/[^a-z0-9]/gi, '_')}`,
     name: f.name,
@@ -85,7 +71,7 @@ export async function buildRegionWorld(
       isSimulated: false,
       note: `Real facility record (${f.ownership}${f.hcode ? `, HCODE ${f.hcode}` : ''}). Inventory/consumption SIMULATED.`,
     },
-    inventory: simulatedInventory(f.id, f.category === 'hospital'),
+    inventory: simulatedInventory(f.id, f.category === 'hospital', f.beds),
   }));
 
   // hypothetical hubs: province capital + nearest major city
@@ -96,25 +82,24 @@ export async function buildRegionWorld(
       name: `${province} Hub (hypothetical)`,
       coordinates: prov.capital,
       hypothetical: true,
-      provenance: { source: 'Hypothetical distribution hub at the provincial capital (simulated)', status: 'simulated', isSimulated: true },
-      inventory: simulatedInventory('hub_stock_a', true),
+      provenance: { source: 'Hypothetical tier-3 distribution hub at the provincial capital (simulated, finite stock)', status: 'simulated', classification: 'simulated', isSimulated: true },
+      inventory: finiteHubStock(`hub_${province.toLowerCase().replace(/\s/g, '_')}`, DEFAULT_NETWORK_CONFIG),
     },
     {
       id: `hub_${nearestMajor.n.toLowerCase().replace(/\s/g, '_')}`,
       name: `${nearestMajor.n} Hub (hypothetical)`,
       coordinates: nearestMajor.c,
       hypothetical: true,
-      provenance: { source: 'Hypothetical distribution hub at a major city (simulated)', status: 'simulated', isSimulated: true },
-      inventory: simulatedInventory('hub_stock_b', true),
+      provenance: { source: 'Hypothetical distribution hub at a major city (simulated, finite stock)', status: 'simulated', classification: 'simulated', isSimulated: true },
+      inventory: finiteHubStock(`hub_${nearestMajor.n.toLowerCase().replace(/\s/g, '_')}`, DEFAULT_NETWORK_CONFIG),
     },
   ];
-  // make hub stock generous
-  for (const hub of hubs) {
-    for (const k of Object.keys(hub.inventory) as ItemId[]) {
-      hub.inventory[k].units = Math.max(hub.inventory[k].units, 25);
-      hub.inventory[k].consumptionPerHour = 0;
-    }
-  }
+  // multi-tier chain: tier-3 provincial hub replenished from a hypothetical
+  // tier-2 regional centre, itself replenished from a tier-1 national node
+  // (GPO — real organisation, coordinates unverified). All finite + labelled.
+  const upstream = buildUpstreamChain(hubs[0].coordinates, nearestMajor, province, DEFAULT_NETWORK_CONFIG);
+  linkProvincialHub(hubs[0], upstream[1].id, DEFAULT_NETWORK_CONFIG);
+  hubs.push(...upstream);
 
   // mixed virtual fleet from real-world reference aircraft profiles (hypothetical)
   const drones = buildFleet(

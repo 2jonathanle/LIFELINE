@@ -87,8 +87,11 @@ export const AIRCRAFT_PROFILES: AircraftProfile[] = [
       reserveFraction: 0.25,
       note: 'Battery Wh, charge time, drag area and efficiencies are engineering assumptions; all flight-performance limits above are manufacturer-published.',
     },
-    sourceUrl: 'https://wingcopter.com (Wingcopter 198 Hardware Technical Details, delivery variant 04-2021 spec sheet)',
+    sourceUrl: 'https://wingcopter.com/wingcopter-198 (Hardware Technical Details, delivery variant spec sheet)',
     retrievedAt: '2026-11-28',
+    // NOTE: wingcopter.com was unreachable from the build environment on the retrieval
+    // date; values remain as recorded from the published spec sheet and are flagged in
+    // DATA_SOURCES.md for re-verification.
   },
   {
     id: 'flycart-30',
@@ -99,7 +102,7 @@ export const AIRCRAFT_PROFILES: AircraftProfile[] = [
       maxPayloadKg: 30, // dual-battery mode (40 kg single-battery mode)
       maxPayloadSingleBatteryKg: 40,
       emptyMassKg: 42.5, // without batteries; 65 kg with two DB2000 batteries
-      batteryMassKg: 22.5,
+      batteryMassKg: 22.6, // published: 2 × DB2000 @ 11.3 kg
       maxTakeoffMassKg: 95, // at sea level with 30 kg cargo
       cruiseSpeedMps: 15, // published reference speed
       maxSpeedMps: 21,
@@ -114,15 +117,15 @@ export const AIRCRAFT_PROFILES: AircraftProfile[] = [
       maxFlightTimeMin: 29,
     },
     assumptions: {
-      batteryCapacityWh: 4000, // SIMULATION ASSUMPTION — DJI publishes flight time/distance, not Wh
-      chargeTimeMin: 40, // with C8000 fast charger class; assumption
+      batteryCapacityWh: 3968.8, // PUBLISHED: 2 × DB2000 intelligent flight battery, 1984.4 Wh each (dji.com/flycart-30/specs)
+      chargeTimeMin: 40, // SIMULATION ASSUMPTION — DJI publishes charger power (5700 W max), not a full 0-100% time
       dragAreaM2: 0.35,
       propEfficiency: 0.78,
       climbRateMps: 5,
       descentRateMps: 4,
       hoverTakeoffPowerW: 12000,
       reserveFraction: 0.25,
-      note: 'Payload, range-at-payload, speeds, wind limit, weights and temperatures are DJI-published. Battery Wh/charge time/drag are assumptions.',
+      note: 'Payload, range-at-payload, speeds, wind limit, weights, temperatures and battery Wh (2× DB2000 @ 1984.4 Wh) are DJI-published. Charge time, drag area and efficiencies are assumptions.',
     },
     sourceUrl: 'https://www.dji.com/flycart-30/specs',
     retrievedAt: '2026-11-28',
@@ -133,32 +136,33 @@ export const AIRCRAFT_PROFILES: AircraftProfile[] = [
     manufacturer: 'DJI',
     model: 'FlyCart 100',
     specs: {
-      maxPayloadKg: 65, // dual-battery mode (80 kg single-battery mode)
-      maxPayloadSingleBatteryKg: 80,
-      emptyMassKg: 85, // class figure; exact empty mass not published in launch spec sheet
-      maxTakeoffMassKg: 149.9, // published max takeoff weight
-      cruiseSpeedMps: 18,
-      maxSpeedMps: 20,
-      maxWindResistanceMps: 12,
-      operatingTempC: [-20, 40],
-      maxFlightAltitudeMslM: 6000,
+      maxPayloadKg: 80, // dual-battery mode (100 kg single-battery mode) — dji.com/flycart-100/specs
+      maxPayloadSingleBatteryKg: 100,
+      emptyMassKg: 55.2, // published: with lifting system, excludes battery (60.2 kg with winch system)
+      batteryMassKg: 29.4, // published: 2 × DB2212 @ 14.7 kg
+      maxTakeoffMassKg: 170, // published performance spec; some jurisdictions limit to 150 kg
+      cruiseSpeedMps: 15, // SIMULATION reference cruise; DJI publishes max horizontal speed 20 m/s
+      maxSpeedMps: 20, // published max horizontal speed
+      maxWindResistanceMps: 12, // published (take-off/landing stages)
+      operatingTempC: [-20, 45],
+      maxFlightAltitudeMslM: 6000, // published, without payload; payload capacity decreases with take-off height
       payloadRange: [
-        { payloadKg: 0, maxDistanceKm: 26 },
-        { payloadKg: 65, maxDistanceKm: 12 }, // published: ~12 km dual battery at rated payload
-        { payloadKg: 80, maxDistanceKm: 6 }, // published: ~6 km single battery
+        // DJI publishes distance at 149.9 kg take-off weight (near max payload):
+        { payloadKg: 80, maxDistanceKm: 12 }, // dual battery, 149.9 kg take-off, windless, 25 °C
+        { payloadKg: 100, maxDistanceKm: 6 }, // single battery, 149.9 kg take-off
       ],
-      maxFlightTimeMin: 14,
+      maxFlightTimeMin: 14, // published at 149.9 kg take-off, dual battery (7 min single)
     },
     assumptions: {
-      batteryCapacityWh: 9000, // SIMULATION ASSUMPTION — DJI publishes flight time/distance, not Wh
-      chargeTimeMin: 50,
+      batteryCapacityWh: 4264, // PUBLISHED: 2 × DB2212, 52 V × 41 Ah ≈ 2132 Wh each (dji.com/flycart-100/specs)
+      chargeTimeMin: 50, // SIMULATION ASSUMPTION — not published as 0-100% time
       dragAreaM2: 0.6,
       propEfficiency: 0.8,
-      climbRateMps: 4,
-      descentRateMps: 3.5,
+      climbRateMps: 5, // published max ascent 5 m/s
+      descentRateMps: 5, // published max descent 5 m/s
       hoverTakeoffPowerW: 25000,
       reserveFraction: 0.25,
-      note: 'Payload, range-at-payload, speed, wind limit, MTOM, ceiling, temperature are DJI-published. Battery Wh/charge time/drag are assumptions.',
+      note: 'Payload (80/100 kg), MTOM 170 kg, empty/battery mass, distance at 149.9 kg take-off (12/6 km), flight time, speeds, wind limit, ceiling, temperature and battery Wh (2× DB2212 52V 41Ah) are DJI-published. Unloaded range is NOT published as a distance figure — do not extrapolate. Charge time, drag, efficiencies are assumptions.',
     },
     sourceUrl: 'https://www.dji.com/flycart-100/specs',
     retrievedAt: '2026-11-28',
