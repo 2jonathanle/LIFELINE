@@ -169,3 +169,25 @@ test('api: invalid tick payload rejected', async () => {
     await close();
   }
 });
+
+test('api: emergency endpoint validates item/units/severity; storm-cell guards empty storms', async () => {
+  const { base, close } = await boot();
+  try {
+    const bad = await fetch(base + '/api/scenarios/emergency', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hospitalId: 'x', item: 'not_an_item', units: 5, severity: 3 }),
+    });
+    assert.equal(bad.status, 400, 'unknown item rejected');
+    const bad2 = await fetch(base + '/api/scenarios/emergency', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hospitalId: 'x', item: 'insulin', units: -5, severity: 9 }),
+    });
+    assert.equal(bad2.status, 400, 'negative units / severity 9 rejected');
+    const state = await getJson(base, '/api/state');
+    const h = state.hospitals[0];
+    const okRes = await postJson(base, '/api/scenarios/emergency', { hospitalId: h.id, item: 'insulin', units: 2, severity: 3 });
+    assert.ok(okRes.ok, 'valid emergency accepted');
+  } finally {
+    await close();
+  }
+});

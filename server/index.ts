@@ -32,6 +32,7 @@ import { fetchNhsoUtilisation, loadNhsoCache } from './integrations/nhso.ts';
 import { fetchProcurement, loadProcurementCache } from './integrations/govSpending.ts';
 import { dmsicAdapter } from './integrations/dmsic.ts';
 import { applyGeneratedScenario } from './services/scenarioService.ts';
+import { validateEmergency } from './validation.ts';
 import { SCENARIO_PRESETS, type ScenarioPreset } from '../src/shared/types.ts';
 
 // Short, configurable timeout for external feeds — the demo must never hang on them.
@@ -298,6 +299,7 @@ export function createApp() {
   /** Scenario B: activate the region's storm cell (reroutes active missions). */
   app.post('/api/scenarios/storm-cell', (_req, res) => {
     const storm = box.engine.state.weather.storms[0];
+    if (!storm) return res.status(400).json({ error: 'no storm cell exists in the current region world' });
     box.engine.activateStorm(storm.id);
     res.json({ ok: true, state: statePayload() });
   });
@@ -311,11 +313,9 @@ export function createApp() {
   });
 
   app.post('/api/scenarios/emergency', (req, res) => {
-    const { hospitalId, item, units, severity, note } = req.body ?? {};
-    if (!hospitalId || !item || !units || !severity) {
-      return res.status(400).json({ error: 'hospitalId, item, units and severity are required' });
-    }
-    box.engine.triggerEmergency({ hospitalId, item: item as ItemId, units, severity, note });
+    const v = validateEmergency(req.body);
+    if (!v.ok) return res.status(400).json({ error: v.error });
+    box.engine.triggerEmergency(v.value);
     box.engine.tick(0.01);
     res.json({ ok: true });
   });
