@@ -57,7 +57,12 @@ simulated | unavailable`, `isSimulated`, `retrievedAt`, `observedAt`).
 | GET | `/api/directory/stats` | nationwide directory stats: totals, hospitals/clinics, public/private, verified coords, by-province counts, sources, benchmark note |
 | GET | `/api/directory/provinces` | `{ byProvince: Record<string, number> }` |
 | GET | `/api/directory/facilities` | paginated/filterable national directory: `?province=&q=&category=&ownership=&hasCoords=&bbox=minLng,minLat,maxLng,maxLat&page=&pageSize=` (pageSize up to 500) — for map clustering / viewport loading |
-| GET | `/api/dashboard/stats` | national directory stats **plus** current region, mode, live simulation stats, data sources |
+| GET | `/api/dashboard/stats` | national directory stats **plus** current region, mode, live simulation stats, data sources, active scenario |
+| POST | `/api/scenarios/generate` | `{ "preset": "normal"|"rural-emergency"|"blood-shortage"|"severe-weather"|"multi-emergency"|"supply-disruption"|"random", "seed"?: number }` — resets the world, applies seed-dependent SIMULATED starting conditions (stock, drone availability, weather, facility selection) and schedules seeded events; returns a summary + fresh state |
+| POST | `/api/scenarios/replay` | re-runs the active scenario with its original seed on a clean world — reproduces the exact starting state and event stream |
+| GET | `/api/supply-chain` | multi-tier network view (tier 1 national → tier 2 regional → tier 3 provincial hub → tier 4 real facilities) with per-item stock, capacity, reservations, stockout risk |
+| GET | `/api/data-sources` | unified transparency register: directory + simulation + supply sources, each with `status` (live/cached/stale/simulated/unavailable) and `classification` (real/historical/estimated/simulated/unavailable) |
+| GET | `/api/directory/matches` | HCODE↔OSM match report: matched / ambiguous (not merged) / unresolved counts; only exact-HCODE matches are merged |
 | GET | `/api/risk?province=` | facility-level vulnerability assessments (flood exposure vs road impact vs isolation), transparent score + explanation |
 
 Errors: `400` with `{ error }` on bad input, `404` on unknown routes, `500` on server faults.
@@ -122,6 +127,17 @@ curl localhost:4000/api/real-world/data-sources          # per-feed live/cached/
 curl -X POST localhost:4000/api/simulation/reset        # reproducible reset
 ```
 
+## Seeded scenario engine
+
+`POST /api/scenarios/generate` produces a reproducible scenario: one seed drives
+facility selection, initial stock (finite, capacity-clamped), drone availability,
+simulated weather and the scheduled emergency/storm events. Same seed + same inputs
+→ identical starting state, events and outcomes; `POST /api/scenarios/replay`
+restores exactly that. Only simulated operational inputs are randomised — real
+facility coordinates, boundaries, road data and aircraft specs are never touched.
+Blood requests use the packed-red-cell ABO/RhD compatibility model
+(`src/engine/blood.ts`) and are bounded by actually compatible hub stock.
+
 ## Environment variables (real-world mode) — secrets stay OUT of the repo
 
 **Never commit API keys.** Put them in a local `.env` file (gitignored; see
@@ -139,9 +155,12 @@ npm run server
 | `GISTDA_API_KEY` | GISTDA disaster open API (disaster.gistda.or.th) | flood feed `unavailable` |
 | `GISTDA_API_PATH` | exact flood endpoint path from your GISTDA open-api docs (default `/flood/1day`) | default path |
 | `TMD_CLIENT_ID` / `TMD_CLIENT_SECRET` | Thailand Meteorological Department OAuth (data.tmd.go.th, free registration) | weather + warnings `unavailable` |
-| `MOPH_API_KEY` | MOPH open data / HCODE (opendata.moph.go.th) | facility registry `unavailable` (OSM used instead) |
+| `MOPH_API_KEY` | MOPH open data (opendata.moph.go.th) | facility registry `unavailable` (OSM used instead) |
+| `HCODE_API_KEY` | HCODE facility registry (hcode.moph.go.th) — falls back to `MOPH_API_KEY` | HCODE match report empty; drop a manual export at `server/data/cache/hcode-manual.json` |
+| `GOVSPEND_API_KEY` | DGA government-spending EGP API (register: opend.data.go.th/register_api) | procurement feed `unavailable`; cache drop-in `server/data/cache/egp-contracts.json` |
+| `DMSIC_API_USER` / `DMSIC_API_PASS` | DMSIC/PHDB hospital inventory (phdb.moph.go.th — institutional permission required) | per-facility inventory stays explicitly `simulated` |
 | `PORT` | backend port (default 4000) | — |
-| `FETCH_TIMEOUT_MS` | external fetch timeout | 15000 |
+| `FETCH_TIMEOUT_MS` | external fetch timeout (single source: `src/shared/timeout.ts`) | 6000; bulk Overpass refresh keeps a ≥60 s floor |
 | `OSRM_DISABLED` | `1` = never call the public OSRM router (haversine estimates, labelled) | OSRM live, 1 req/s, region-only, cached |
 
 Facility geography is real (OpenStreetMap, © ODbL). Road times are real OSRM driving

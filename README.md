@@ -62,6 +62,7 @@ src/app/       command-centre UI: MapLibre map + live panels, polls GET /api/sta
 src/demo/      headless scenario runner (npm run sim)
 test/          engine + API tests (npm test)
 docs/API.md    backend REST contract for the frontend
+DATA_SOURCES.md  credibility register: every source, its access status, classification
 docs/ENGINE_API.md   engine integration notes
 ```
 
