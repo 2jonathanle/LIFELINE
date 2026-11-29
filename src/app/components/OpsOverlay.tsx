@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { EngineEvent, WorldState } from '../../engine/index.ts';
 import { CATALOG } from '../../engine/inventory.ts';
 import type { ItemId } from '../../shared/types.ts';
+import DataSourcesPanel from './DataSourcesPanel.tsx';
 
 interface DirResult {
   total: number;
@@ -29,8 +30,10 @@ function DirectoryPanel({ onFocusProvince }: { onFocusProvince: (p: { name: stri
   const [province, setProvince] = useState('');
   const [provinces, setProvinces] = useState<{ name: string; capital: [number, number] }[]>([]);
   const [result, setResult] = useState<DirResult | null>(null);
+  const [matches, setMatches] = useState<{ hcodeRecords: number; matched: number; unresolved: number; ambiguous: number; source: { status: string } } | null>(null);
   useEffect(() => {
     fetch('/api/regions').then((r) => r.json()).then((d) => setProvinces(d.regions)).catch(() => {});
+    fetch('/api/directory/matches').then((r) => r.json()).then(setMatches).catch(() => setMatches(null));
   }, []);
   useEffect(() => {
     const t = setTimeout(() => {
@@ -48,6 +51,11 @@ function DirectoryPanel({ onFocusProvince }: { onFocusProvince: (p: { name: stri
   return (
     <div className="panel pointer-events-auto p-3">
       <div className="panel-title mb-2">Healthcare directory — Thailand (OSM)</div>
+      {matches && (
+        <div className="mb-2 rounded bg-slate-900/60 p-1.5 text-[9px] text-slate-400">
+          HCODE match report [{matches.source.status}]: {matches.hcodeRecords} official records → {matches.matched} matched, {matches.ambiguous} ambiguous (not merged), {matches.unresolved} unresolved
+        </div>
+      )}
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
@@ -203,6 +211,7 @@ export default function OpsOverlay({
 
       {/* DIRECTORY */}
       {section === 'directory' && <DirectoryPanel onFocusProvince={onFocusProvince} />}
+      {section === 'settings' && <DataSourcesPanel />}
 
       {/* EVENT LOG */}
       {(section === 'events' || section === 'overview') && (

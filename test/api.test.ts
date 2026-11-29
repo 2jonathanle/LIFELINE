@@ -212,3 +212,31 @@ test('timeout: single source of truth — fetchTimeoutMs honors env and defaults
   assert.equal(fetchTimeoutMs(), 9000);
   process.env.FETCH_TIMEOUT_MS = '2500';
 });
+
+test('api: /api/data-sources lists directory/simulation/supply with honest statuses', async () => {
+  const { base, close } = await boot();
+  try {
+    const d = await getJson(base, '/api/data-sources');
+    assert.ok(Array.isArray(d.directory) && d.directory.length >= 2);
+    assert.ok(Array.isArray(d.simulation) && Array.isArray(d.supply));
+    for (const m of [...d.directory, ...d.simulation, ...d.supply]) {
+      assert.ok(['live', 'cached', 'stale', 'simulated', 'unavailable'].includes(m.status), `honest status: ${m.status}`);
+      assert.ok(typeof m.isSimulated === 'boolean');
+    }
+  } finally {
+    await close();
+  }
+});
+
+test('api: /api/directory/matches returns a structured match report', async () => {
+  const { base, close } = await boot();
+  try {
+    const r = await getJson(base, '/api/directory/matches');
+    assert.ok(Number.isInteger(r.hcodeRecords) && Number.isInteger(r.matched) && Number.isInteger(r.unresolved) && Number.isInteger(r.ambiguous));
+    assert.ok(Array.isArray(r.matches));
+    assert.ok(r.source && typeof r.source.status === 'string');
+    for (const m of r.matches) assert.ok(!m.merged || m.method === 'exact-hcode', 'only exact-HCODE matches are merged');
+  } finally {
+    await close();
+  }
+});

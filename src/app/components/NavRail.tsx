@@ -30,10 +30,16 @@ export default function NavRail({ section, onSelect }: Props) {
           {it.label}
         </button>
       ))}
-      <div className="mt-auto flex w-12 flex-col items-center gap-0.5 rounded-lg py-2 text-[9px] font-semibold text-slate-600">
+      <button
+        onClick={() => onSelect('settings')}
+        title="Data sources & provenance"
+        className={`mt-auto flex w-12 flex-col items-center gap-0.5 rounded-lg py-2 text-[9px] font-semibold ${
+          section === 'settings' ? 'bg-slate-800 text-orange-300' : 'text-slate-500 hover:bg-slate-800/60 hover:text-slate-300'
+        }`}
+      >
         <span className="text-base leading-none">⚙</span>
-        Settings
-      </div>
+        Sources
+      </button>
     </nav>
   );
 }
