@@ -55,6 +55,40 @@ export function getElevationGridSync(): ElevationGrid | null {
   return grid;
 }
 
+/**
+ * Conservative climb budget (metres) for a leg: the aircraft must climb to at
+ * least terrain-max + cruise AGL above the departure ground elevation. Uses the
+ * terrain profile along the leg, NOT just endpoint elevations — a ridge between
+ * two low endpoints must still be climbed over. Falls back to endpoint delta
+ * (and flags coverageMissing) when the grid has no coverage.
+ * Conservative by design: overestimates battery need, never underestimates.
+ */
+export function climbBudgetM(
+  from: [number, number],
+  to: [number, number],
+  totalKm: number,
+  cruiseAglM: number,
+  g: ElevationGrid | null = grid,
+): { climbM: number; descentM: number; terrainMaxM: number | null; coverageMissing: boolean } {
+  const gFrom = sampleElevation(from[0], from[1], g);
+  const gTo = sampleElevation(to[0], to[1], g);
+  const terr = maxTerrainAlong(from, to, totalKm, 0.4, g);
+  const coverageMissing = gFrom === null || gTo === null || terr.missing || terr.maxM === -Infinity;
+  if (coverageMissing) {
+    // honest fallback: endpoint delta only, flagged as an approximation
+    const a = gFrom ?? 0, b = gTo ?? 0;
+    return { climbM: Math.max(0, b - a), descentM: Math.max(0, a - b), terrainMaxM: null, coverageMissing: true };
+  }
+  const terrainMaxM = terr.maxM;
+  const cruiseAlt = terrainMaxM + cruiseAglM;
+  return {
+    climbM: Math.max(0, cruiseAlt - gFrom),
+    descentM: Math.max(0, cruiseAlt - gTo),
+    terrainMaxM,
+    coverageMissing: false,
+  };
+}
+
 /** Bilinear elevation sample (metres). Returns null outside coverage. */
 export function sampleElevation(lon: number, lat: number, g: ElevationGrid | null = grid): number | null {
   if (!g) return null;

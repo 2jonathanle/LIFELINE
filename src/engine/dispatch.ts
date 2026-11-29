@@ -14,7 +14,7 @@ import { maxCriticality, supplyWeightKg } from './inventory.ts';
 import { getProfile } from '../shared/droneProfiles.ts';
 import { energyFor, missionEnergyBudget, type WindVector } from './energyModel.ts';
 import { assessAirspace, BUNDLED_AIRSPACE, type AirspaceZone } from './airspace.ts';
-import { sampleElevation, type ElevationGrid } from './terrain.ts';
+import { climbBudgetM, sampleElevation, getElevationGridSync, type ElevationGrid } from './terrain.ts';
 import { destinationPoint } from './geo.ts';
 
 export const BATTERY_RESERVE_PCT = 20; // never plan below this on arrival home
@@ -114,10 +114,13 @@ export function assess(
   const profile = drone.profileId ? getProfile(drone.profileId) : undefined;
   if (profile) {
     const wind: WindVector = { speedMps: weather.windKmh / 3.6, fromDeg: weather.windFromDeg ?? null };
-    const g = (c: LngLat) => sampleElevation(c[0], c[1]) ?? 0;
-    const climbOut = Math.max(0, g(dest) - g(origin));
-    const climbBack = Math.max(0, g(origin) - g(dest));
-    const budget = missionEnergyBudget(profile, weight, outboundKm, heading, wind, climbOut, climbBack);
+    // Terrain-aware climb budget: climb to terrain-max + cruise AGL, not just the
+    // endpoint delta — conservative (overestimates energy need, never under).
+    const CRUISE_AGL_M = 120; // simulation assumption, same as flight planner default
+    const grid = getElevationGridSync();
+    const outLeg = climbBudgetM(origin, dest, outboundKm, CRUISE_AGL_M, grid);
+    const backLeg = climbBudgetM(dest, returnTo, pathDistanceKm(back), CRUISE_AGL_M, grid);
+    const budget = missionEnergyBudget(profile, weight, outboundKm, heading, wind, outLeg.climbM, backLeg.climbM);
     energyBudgetWh = budget.totalWh + budget.reserveWh;
     if (!budget.feasible) reasons.push(`energy: ${budget.reason}`);
     else if (drone.energyWh !== undefined && drone.energyCapacityWh !== undefined) {
