@@ -14,7 +14,7 @@ import { maxCriticality, supplyWeightKg } from './inventory.ts';
 import { getProfile } from '../shared/droneProfiles.ts';
 import { energyFor, missionEnergyBudget, type WindVector } from './energyModel.ts';
 import { assessAirspace, BUNDLED_AIRSPACE, type AirspaceZone } from './airspace.ts';
-import { climbBudgetM, sampleElevation, getElevationGridSync, type ElevationGrid } from './terrain.ts';
+import { climbBudgetM, getElevationGridSync } from './terrain.ts';
 import { destinationPoint } from './geo.ts';
 
 export const BATTERY_RESERVE_PCT = 20; // never plan below this on arrival home
@@ -128,10 +128,6 @@ export function assess(
       if (energyBudgetWh > availWh) {
         reasons.push(`needs ${energyBudgetWh.toFixed(0)} Wh incl. reserve but only ${(availWh).toFixed(0)} Wh available at current charge`);
       }
-    }
-    // cross-check battery% consistency
-    if (reasons.length === 0 && batteryNeededPct > drone.battery) {
-      // keep legacy guard as backstop
     }
   }
 
